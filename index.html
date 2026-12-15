@@ -184,6 +184,21 @@ td.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
 .uploadbig { width: 100%; justify-content: center; gap: 10px; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 16px; padding: 18px; font-family: var(--f-display); font-size: 24px; letter-spacing: .04em; text-transform: uppercase; }
 .uploadbig svg { width: 26px; height: 26px; }
 .homenote { color: var(--muted); font-size: 13px; text-align: center; margin: 10px 0 0; }
+.evhead #evBack { flex-basis: 100%; text-align: left; justify-content: flex-start; padding-left: 0; }
+.evhead { align-items: center !important; }
+.evart { width: 64px; height: 64px; border-radius: 14px; overflow: hidden; flex: none; align-self: center; }
+.evart svg { width: 100%; height: 100%; display: block; }
+.schprog { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 12px 0; background: var(--bg); }
+.schprogtop { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.schbar { height: 8px; border-radius: 4px; background: var(--line); margin: 8px 0 6px; overflow: hidden; }
+.schbar span { display: block; height: 100%; background: #2b62d1; border-radius: 4px; transition: width .2s; }
+.schprog .note { margin: 0; }
+article.day.today { outline: 2px solid #2b62d1; outline-offset: -2px; }
+article.day.done h3 { color: var(--muted); }
+article.day.done { opacity: .8; }
+.todaytag { font-style: normal; font-family: var(--f-body, inherit); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; background: #2b62d1; color: #fff; border-radius: 999px; padding: 2px 8px; margin-right: 8px; vertical-align: middle; }
+.donebtn { margin-top: 10px; font-size: 13px; padding: 6px 12px; }
+.donebtn[aria-pressed="true"] { background: #1f8a4c; color: #fff; border-color: #1f8a4c; }
 .evhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0 0 14px; }
 .evhead h2 { margin: 0; font-size: 28px; }
 .evhead p { flex-basis: 100%; margin: 0; color: var(--muted); max-width: 70ch; }
@@ -232,7 +247,7 @@ td.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
     <button class="link fblink" data-feedback="home">Send feedback or report a problem</button>
   </section>
   <div id="evPage" hidden>
-  <div class="evhead"><button class="link" id="evBack">← All events</button><h2 id="evTitle">High jump</h2><p id="evBlurb"></p></div>
+  <div class="evhead"><button class="link" id="evBack">← All events</button><div class="evart" id="evArt" hidden></div><h2 id="evTitle">High jump</h2><p id="evBlurb"></p></div>
 
   <section class="start">
     <label class="drop" id="drop" for="file">
@@ -3888,6 +3903,47 @@ function schCombined(evs, ph, days, w) {
   return { c: main.c, sessions: out, dn: main.dn, rest: main.rest, young: main.young, bw: main.bw, why };
 }
 evAutoAdd();
+
+// ============ plan extras: today's session, ticking sessions off, event page art ============
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// this week's key: the date of its Monday, local time
+function weekKey(d = new Date()) { const m = new Date(d.getFullYear(), d.getMonth(), d.getDate()); m.setDate(m.getDate() - ((m.getDay() + 6) % 7)); return `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}-${String(m.getDate()).padStart(2, '0')}`; }
+const doneKey = () => 'floplab.done.' + weekKey();
+function doneDays() { try { const v = JSON.parse(localStorage.getItem(doneKey()) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+function setDoneDays(a) { try { localStorage.setItem(doneKey(), JSON.stringify(a)); } catch (e) { } }
+// keep only the last 8 weeks of ticks
+function pruneDone() { try { const keep = new Set(); const d = new Date(); for (let i = 0; i < 8; i++) { keep.add('floplab.done.' + weekKey(d)); d.setDate(d.getDate() - 7); }
+  for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('floplab.done.') && !keep.has(k)) localStorage.removeItem(k); } } catch (e) { } }
+
+function decoratePlan() {
+  const out = $('schDaysOut'); if (!out) return;
+  const today = DOW[new Date().getDay()], done = doneDays();
+  const days = [...out.querySelectorAll('article.day:not(.schrest)')];
+  let total = 0, n = 0, todayCard = null;
+  for (const a of days) {
+    const h = a.querySelector('h3'); if (!h) continue; if (!a.dataset.day) a.dataset.day = h.textContent.split(' · ')[0].trim(); const d = a.dataset.day;
+    total++; const isDone = done.includes(d); if (isDone) n++;
+    a.classList.toggle('done', isDone); a.classList.toggle('today', d === today);
+    if (d === today) { todayCard = a; if (!h.querySelector('.todaytag')) { const t = document.createElement('em'); t.className = 'todaytag'; t.textContent = 'Today'; h.prepend(t); } }
+    let b = a.querySelector('.donebtn'); if (!b) { b = document.createElement('button'); b.className = 'donebtn'; b.type = 'button'; a.append(b); }
+    b.setAttribute('aria-pressed', isDone); b.textContent = isDone ? '✓ Done' : 'Mark done';
+  }
+  const rest = out.querySelector('.schrest'); if (rest && rest.querySelector('h3').textContent.split(' · ')[0].split(', ').includes(today)) { rest.classList.add('today'); todayCard = todayCard || rest; }
+  let p = $('schProgress'); if (!p) { p = document.createElement('div'); p.id = 'schProgress'; p.className = 'schprog'; out.before(p); }
+  const pct = total ? Math.round(100 * n / total) : 0;
+  p.innerHTML = `<div class="schprogtop"><b>This week: ${n} of ${total} sessions done</b>${todayCard ? `<button class="link" id="schToday" type="button">Go to today</button>` : ''}</div>`
+    + `<div class="schbar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}"><span style="width:${pct}%"></span></div>`
+    + `<p class="note">${n === total && total ? 'Every session this week is done. Rest up for next week.' : todayCard && !todayCard.classList.contains('schrest') ? (done.includes(today) ? 'Today\'s session is done.' : 'Today is a training day. Tap Mark done when you finish.') : 'Today is a rest day.'} Ticks reset every Monday.</p>`;
+  const tb = $('schToday'); if (tb) tb.onclick = () => todayCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('schDaysOut').addEventListener('click', e => { const b = e.target.closest('.donebtn'); if (!b) return; const d = b.closest('article.day').dataset.day; if (!d) return;
+  const done = doneDays(), i = done.indexOf(d); if (i >= 0) done.splice(i, 1); else done.push(d); setDoneDays(done); pruneDone(); decoratePlan(); });
+{ const base = renderSchedule; renderSchedule = function () { base(); decoratePlan(); }; }
+
+// event page: the same flat art as its home tile
+function evArtFor(ev) { const t = TILES.find(t => t.ev === ev || (t.sheet && t.sheet.includes(ev))); return t && ART[t.k] ? t.k : null; }
+{ const base = openEvent; openEvent = function (ev) { base(ev); const el = $('evArt'); if (!el) return; const k = evArtFor(ev);
+  el.hidden = !k; if (k) { el.style.background = ART[k].bg; el.innerHTML = artSvg(k); } }; }
 
 S.evApi = { EVD, evDetect, SAMPLES, loadEvSample, openEvent, showHome, buildEvReport, evHist };
 
