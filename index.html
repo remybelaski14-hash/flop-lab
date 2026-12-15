@@ -1061,7 +1061,7 @@ function boxOf(P, sw, sh) {
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity; for (const p of pts) { x0=Math.min(x0,p[0]); y0=Math.min(y0,p[1]); x1=Math.max(x1,p[0]); y1=Math.max(y1,p[1]); }
   return { cx:(x0+x1)/2, cy:(y0+y1)/2, side: Math.max(Math.max(x1-x0, y1-y0) * 1.6, Math.min(sw, sh) * 0.25) };
 }
-const hipOf = P => P && P[11][2] >= 0.3 && P[12][2] >= 0.3 ? [(P[11][0] + P[12][0]) / 2, (P[11][1] + P[12][1]) / 2] : null;
+const hipOf = P => P && P.length > 12 && P[11][2] >= 0.3 && P[12][2] >= 0.3 ? [(P[11][0] + P[12][0]) / 2, (P[11][1] + P[12][1]) / 2] : null;
 // where the body is: the hips, or when they are unclear (in the air over the bar) the middle of the points that are seen
 const anchorOf = P => { const h = hipOf(P); if (h || !P) return h; const q = P.filter(p => p[2] >= 0.15); return q.length >= 4 ? [q.reduce((a, p) => a + p[0], 0) / q.length, q.reduce((a, p) => a + p[1], 0) / q.length] : null; };
 const trunkOf = P => { const h = hipOf(P); if (!h || P[5][2] < 0.3 || P[6][2] < 0.3) return null; return Math.hypot((P[5][0] + P[6][0]) / 2 - h[0], (P[5][1] + P[6][1]) / 2 - h[1]); };
@@ -1165,9 +1165,11 @@ function torsoColor(src, P) {
   for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i+1]; b += d[i+2]; }
   return [r / 36, g / 36, b / 36];
 }
-const cdist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+// colour difference: mostly the hue (shade and sun change brightness a lot more than hue), a little of the brightness
+const cdist = (a, b) => { const sa = a[0] + a[1] + a[2] + 30, sb = b[0] + b[1] + b[2] + 30;
+  return Math.hypot(a[0] / sa - b[0] / sb, a[1] / sa - b[1] / sb, a[2] / sa - b[2] / sb) * 600 + Math.abs(sa - sb) / 3 * 0.15; };
 const meanScore = P => P.reduce((a, p) => a + p[2], 0) / P.length;
-const MATCH = 55;
+const MATCH = 35; // same shirt reads about 0-25 apart, a different shirt 45 and up
 // try a few crop sizes around a tap and keep the pose whose torso is closest to it
 async function nearTap(src, x, y, h) {
   let best = null, bd = Infinity;
@@ -1187,30 +1189,40 @@ async function detectTracked(v, sw, sh, prev, prev2, cont, loose) {
   let P = await detect(v, sw, sh, g1, cont && !S.refColor, g2, loose); // with a shirt colour to match, the colour check below does this job
   // first frame after a tap: take the person nearest the tap, not the biggest person in the crop
   if (!S.refColor && S.seedTap) { const Q = await nearTap(v, S.seedTap.x, S.seedTap.y, sh); S.seedTap = null; if (Q) P = Q; }
-  if (!S.refColor) { if (S.seeded) { const c = torsoColor(v, P); if (c) { S.refColor = c; S.good1 = P; } } return P; }
-  const accept = (Q, d) => { if (d < 35) S.refColor = S.refColor.map((x, i) => x * 0.9 + torsoColor(v, Q)[i] * 0.1); S.good2 = S.good1; S.good1 = Q; return Q; };
+  if (!S.refColor) { if (S.seeded) { const c = torsoColor(v, P); if (c) { S.refColor = c; S.good1 = P; S.goodF = S.curF; } } return P; }
+  // keep the shirt colour up to date as light and angle change (faster while the body itself shows it's the same person)
+  const accept = (Q, d, same) => { const cq = torsoColor(v, Q), w = same ? 0.15 : 0.1; if (cq && d < (same ? 2.5 * MATCH : 20)) S.refColor = S.refColor.map((x, i) => x * (1 - w) + cq[i] * w); S.good2 = S.good1; S.good1 = Q; S.goodF = S.curF; return Q; };
   const c = torsoColor(v, P), d0 = c ? cdist(c, S.refColor) : 999;
-  if (d0 < MATCH) return accept(P, d0);
+  // the pose follows straight on from the last one that was the athlete: trust that over the colour,
+  // which can read grey in shade and white in sun (only a jump to somewhere else needs the colour search)
+  const a1 = g1 ? anchorOf(g1) : null, tl1 = g1 ? trunkOf(g1) : null;
+  const k = S.goodF != null && S.curF != null ? Math.min(6, Math.max(1, Math.abs(S.curF - S.goodF)) * 30 / realFps()) : 1;
+  const lim = tl1 ? tl1 * (0.6 + 0.5 * (k - 1)) : (g1 && boxOf(g1, sw, sh) || { side: 0.4 * sh }).side * 0.25 * (1 + 0.5 * (k - 1)); // a sprinter covers about 1.5 trunk lengths in 0.1 s
+  if (a1 && meanScore(P) >= 0.3) { const a = anchorOf(P); if (a && Math.hypot(a[0] - a1[0], a[1] - a1[1]) < lim) return accept(P, d0, true); }
+  // a look-alike shirt further away, or on someone much bigger or smaller (a spectator in the stands), is less likely to be the athlete
+  const away = Q => { let pen = 0; const q = anchorOf(Q); if (a1 && q) pen += 20 * Math.max(0, Math.hypot(q[0] - a1[0], q[1] - a1[1]) / lim - 1);
+    const tq = trunkOf(Q); if (tl1 && tq) pen += 60 * Math.abs(Math.log(tq / tl1)); return pen; };
+  if (d0 + away(P) < MATCH && meanScore(P) >= 0.25) return accept(P, d0);
   // wrong person or unsure: search where the jumper should be
   const b = g1 ? boxOf(g1, sw, sh) : null;
   const s = b ? b.side : Math.min(sw, sh) * 0.4;
   let vx = 0, vy = 0; const b2 = g2 ? boxOf(g2, sw, sh) : null; if (b && b2) { vx = b.cx - b2.cx; vy = b.cy - b2.cy; }
-  let best = P, bd = d0;
-  const tryCrop = async (cx, cy, side) => { if (bd < 35) return; const Q = await runCrop(v, cx, cy, side); if (meanScore(Q) < 0.2) return; const cq = torsoColor(v, Q); if (!cq) return; const dq = cdist(cq, S.refColor); if (dq < bd) { bd = dq; best = Q; } };
+  let best = P, bd = d0 + away(P);
+  const tryCrop = async (cx, cy, side) => { if (bd < 20) return; const Q = await runCrop(v, cx, cy, side); if (meanScore(Q) < 0.3) return; const cq = torsoColor(v, Q); if (!cq) return; const dq = cdist(cq, S.refColor) + away(Q); if (dq < bd) { bd = dq; best = Q; } };
   const spots = [[0,0,0.8],[-0.35,0,1],[0.35,0,1],[0,-0.3,1],[-0.25,0,0.7],[0.25,0,0.7]].slice(0, (S.misses || 0) >= 3 ? 3 : 6); // keep searching cheap while the colour keeps failing
   if (b) for (const [dx, dy, k] of spots) await tryCrop(b.cx + vx + dx * s, b.cy + vy + dy * s, s * k);
-  if (bd >= MATCH && (S.scans = (S.scans || 0) + 1) <= 3) { // scan the whole frame (at most 3 times per clip)
+  if (bd >= MATCH && (S.misses || 0) >= 1 && (S.scans = (S.scans || 0) + 1) <= 2) { // lost for a second frame running: scan the whole frame (at most twice per clip)
     const side = s * 1.1, step = side * 0.6;
     for (let cy = side / 2; cy <= sh - side / 2 + 1; cy += step) for (let cx = side / 2; cx <= sw - side / 2 + 1; cx += step) await tryCrop(cx, cy, side);
   }
   S.misses = bd < MATCH * 1.3 ? 0 : (S.misses || 0) + 1;
-  if (bd < MATCH * 1.3) { const b3 = boxOf(best, sw, sh); if (b3) { const R = await runCrop(v, b3.cx, b3.cy, b3.side); const cr = torsoColor(v, R); if (cr && cdist(cr, S.refColor) <= bd) best = R; } return accept(best, bd); }
+  if (bd < MATCH * 1.3) { const b3 = boxOf(best, sw, sh); if (b3) { const R = await runCrop(v, b3.cx, b3.cy, b3.side); const cr = torsoColor(v, R); if (cr && cdist(cr, S.refColor) + away(R) <= bd) best = R; } return accept(best, bd); }
   return best;
 }
 async function trackFrames(list, label, p0, p1, withCam, seedPrev) {
   const v = S.video, sw = v.videoWidth, sh = v.videoHeight, kx = S.W / sw, ky = S.H / sh;
   let prev = seedPrev || null, prev2 = null, prevG = null, prevF = null, prevAt = null; const t0 = performance.now();
-  S.good1 = null; S.good2 = null; S.atFrame = null;
+  S.good1 = null; S.good2 = null; S.goodF = null; S.atFrame = null;
   if (!prev && list.length) { // start from the nearest frame already tracked, so we stay on the same person
     let best = null, bd = Infinity; for (let f = 0; f < S.n; f++) if (S.poses[f] && Math.abs(f - list[0]) < bd) { bd = Math.abs(f - list[0]); best = f; }
     if (best != null) prev = S.poses[best].map(p => [p[0]/kx, p[1]/ky, p[2]]);
@@ -1219,7 +1231,7 @@ async function trackFrames(list, label, p0, p1, withCam, seedPrev) {
     if (S.cancel) throw new Error('cancelled');
     const f = list[i];
     if (S.poses[f] && !withCam) { prev2 = prev; prev = S.poses[f].map(p => [p[0]/kx, p[1]/ky, p[2]]); prevAt = f; continue; }
-    await gotoFrame(f);
+    await gotoFrame(f); S.curF = f;
     // the frame-by-frame pass re-tracks frames the first pass sampled, so every pose follows on from the frame before it
     const gap = prevAt != null && Math.abs(f - prevAt) <= Math.max(1, S.stride || 1) ? Math.abs(f - prevAt) : 0; // frames since the last pose, if it is close enough to follow on from
     if (!S.poses[f] || (withCam && gap === 1)) { const P = await detectTracked(v, sw, sh, prev, prev2, gap === 1, !withCam); S.poses[f] = P.map(p => [p[0]*kx, p[1]*ky, p[2]]); }
