@@ -232,6 +232,19 @@ article.day.done { opacity: .8; }
 .fbsend:disabled { opacity: .6; }
 .schrest { background: transparent; border-style: dashed; }
 #fbNote:not(:empty) { color: var(--ink); }
+/* account panel */
+.acctseg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; padding: 2px; margin-bottom: 12px; }
+.acctseg button { border: 0; background: none; padding: 7px 14px; }
+.acctseg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.acctform { display: grid; gap: 10px; max-width: 420px; }
+.acctform .fl input { font: inherit; font-size: 16px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; width: 100%; text-transform: none; letter-spacing: 0; font-weight: 400; }
+#acctDel { color: var(--bad); }
+.acctshow { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.acctrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#acctMsg.bad { color: var(--bad); }
+#acctMsg:empty, #acctMsg2:empty, #acctNewPwMsg:empty { display: none; }
+.iconbtn.signedin { position: relative; }
+.iconbtn.signedin::after { content: ""; position: absolute; right: 6px; bottom: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 2px var(--panel); }
 </style>
 
 <div class="wrap">
@@ -470,6 +483,31 @@ article.day.done { opacity: .8; }
       <div class="form"><label class="fl">Event<select id="profEv"></select></label><label class="fl">Name<input id="pName" type="text" maxlength="40" placeholder="Your name" autocomplete="off"></label></div>
       <p class="note" id="pSummary" style="margin-top:10px"></p>
     </section>
+    <section class="panel" id="acct" hidden>
+      <h2>Your Flop Lab account</h2>
+      <div id="acctOut">
+        <p class="note" style="margin:0 0 10px">Make a free account and your profile follows you to every phone and computer: your events, training plan, ticks and saved reports. Your videos never leave the device you film on.</p>
+        <div class="acctseg" id="acctSeg" role="group" aria-label="Account"><button type="button" data-m="up" aria-pressed="true">Create account</button><button type="button" data-m="in" aria-pressed="false">Sign in</button></div>
+        <form id="acctForm" class="acctform" novalidate>
+          <label class="fl">Email<input id="acctEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="120" placeholder="you@example.com"></label>
+          <label class="fl">Password<input id="acctPw" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters"></label>
+          <label class="acctshow"><input type="checkbox" id="acctShow"> Show password</label>
+          <div class="acctrow"><button type="submit" class="primary" id="acctGo">Create account</button><button type="button" class="link" id="acctForgot" hidden>Forgot password?</button></div>
+        </form>
+        <p class="note" style="margin-top:8px">Your email is only used to sign you in.</p>
+      </div>
+      <div id="acctNewPw" hidden>
+        <form id="acctNewPwForm" class="acctform"><label class="fl">New password<input id="acctNewPwIn" type="password" autocomplete="new-password" minlength="8" maxlength="72"></label><div class="acctrow"><button type="submit" class="primary">Save new password</button></div></form>
+        <p class="note" id="acctNewPwMsg"></p>
+      </div>
+      <div id="acctIn" hidden>
+        <p style="margin:0 0 4px">Signed in as <b id="acctWho"></b></p>
+        <p class="note" id="acctState"></p>
+        <div class="acctrow" style="margin-top:10px"><button type="button" id="acctSync">Sync now</button><button type="button" id="acctOutBtn">Sign out</button><button type="button" id="acctOutClear">Sign out and remove from this device</button><button type="button" id="acctDel">Delete account</button></div>
+        <p class="note" id="acctMsg2" style="margin-top:8px"></p>
+      </div>
+      <p class="note" id="acctMsg" role="status" style="margin-top:8px"></p>
+    </section>
     <section class="panel" id="myEvSec">
       <h2>My events</h2>
       <p class="note" style="margin:0 0 10px">Tap every event you do. Your first one is your main event: it sets the shape of your training week, and your events show first when you upload a video.</p>
@@ -499,7 +537,7 @@ article.day.done { opacity: .8; }
     </section>
     <section class="panel">
       <h2>Keep your profile safe</h2>
-      <p class="note" style="margin:0 0 10px">Your profile is saved in this browser on this device only. Clearing browser data erases it, so download a backup now and then. A backup also moves your profile to another phone or computer.</p>
+      <p class="note" style="margin:0 0 10px">Your profile is saved in this browser. If you are signed in, it is also saved in your account. Without an account, clearing browser data erases it, so download a backup now and then.</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px"><button id="pExport">Download backup</button><label class="btn" style="position:relative">Restore backup<input id="pImport" type="file" accept=".json,application/json" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label><button id="pDelete">Delete profile</button></div>
       <p class="note" id="pMsg" style="margin-top:8px"></p>
     </section>
@@ -587,6 +625,323 @@ article.day.done { opacity: .8; }
   </div>
 </div>
 <script>window.FLOPLAB_SITE = true; window.FLOPLAB_CFG = {"repo": "remybelaski14-hash/flop-lab", "noMeet": false};</script>
+<script>window.FLOPLAB_SYNC = {"url": "", "key": ""};</script>
+<script>
+// ============ Flop Lab accounts: one profile that follows the athlete to any device ============
+// Everything the app saves lives in localStorage keys that start with "floplab.". This script notes when each key
+// changes, and when the athlete is signed in it keeps one copy of those keys in their Supabase row
+// (table flop_profiles, protected so each account sees only its own row). Videos are never uploaded.
+// Runs before the app so it sees every save. Needs window.FLOPLAB_SYNC = { url, key }; without it the account
+// panel stays hidden and the app works on this device only, as before.
+(() => {
+'use strict';
+const CFG = window.FLOPLAB_SYNC || {};
+const ON = !!(CFG.url && CFG.key);
+const BASE = String(CFG.url || '').replace(/\/+$/, '');
+const TABLE = 'flop_profiles';
+const PFX = 'floplab.', META = 'floplab~sync', AUTH = 'floplab~auth';
+const LOCAL_ONLY = new Set(['floplab.fbsent']);                 // device-only keys
+const UNION = { 'floplab.history': 50, 'floplab.evhist': 300 }; // saved reports: merge both sides, keep newest N
+let LS = null; try { LS = window.localStorage; } catch { }
+if (!LS) return;
+const synced = k => typeof k === 'string' && k.startsWith(PFX) && !LOCAL_ONLY.has(k);
+const P = Storage.prototype, raw = { get: P.getItem, set: P.setItem, rm: P.removeItem };
+const rget = k => { try { return raw.get.call(LS, k); } catch { return null; } };
+const rset = (k, v) => { try { v == null ? raw.rm.call(LS, k) : raw.set.call(LS, k, v); } catch { } };
+const jget = k => { try { return JSON.parse(rget(k) || 'null'); } catch { return null; } };
+
+// ---- change tracking (always on, so a later first sign-in knows what is newest) ----
+let meta = jget(META);
+if (!meta || typeof meta !== 'object') meta = {};
+meta.t = meta.t && typeof meta.t === 'object' ? meta.t : {};
+meta.wiped = meta.wiped && typeof meta.wiped === 'object' ? meta.wiped : {};
+const saveMeta = () => rset(META, JSON.stringify(meta));
+let applying = false, seq = 0;
+const emptyArr = v => v == null || /^\s*\[\s*\]\s*$/.test(v);
+function touched(k, v) {
+  if (applying || !synced(k)) return;
+  const now = Math.max(Date.now(), (meta.t[k] || 0) + 1);
+  meta.t[k] = now; if (UNION[k] && emptyArr(v)) meta.wiped[k] = now;
+  meta.dirty = true; seq++; saveMeta(); schedule();
+}
+P.setItem = function (k, v) {
+  if (this !== LS) return raw.set.call(this, k, v);
+  const before = raw.get.call(this, k); raw.set.call(this, k, v);
+  if (before !== String(v)) touched(String(k), String(v));            // rewriting the same value is not a change
+};
+P.removeItem = function (k) {
+  if (this !== LS) return raw.rm.call(this, k);
+  const before = raw.get.call(this, k); raw.rm.call(this, k);
+  if (before !== null) touched(String(k), null);
+};
+
+// ---- snapshot and merge ----
+function snapshot() {
+  const keys = {};
+  for (let i = 0; i < LS.length; i++) { const k = LS.key(i); if (synced(k)) keys[k] = { v: rget(k), t: meta.t[k] || 0 }; }
+  for (const k of Object.keys(meta.t)) if (synced(k) && !keys[k]) keys[k] = { v: null, t: meta.t[k] };   // deletions
+  return { v: 1, keys, wiped: { ...meta.wiped } };
+}
+const recTime = r => { const d = Date.parse(r && r.date); return isNaN(d) ? 0 : d; };
+const parseArr = v => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+function unionArr(k, L, R, wL, wR, joining) {
+  const newer = L.t > R.t ? L : R, older = newer === L ? R : L, W = Math.max(wL, wR);
+  const byId = new Map(), loose = [];
+  for (const side of [newer, older]) for (const r of parseArr(side.v)) {
+    if (!r || typeof r !== 'object') continue;
+    // "Delete profile" on one device: the side that hasn't seen that wipe yet loses reports saved before it.
+    // A device joining the account for the first time keeps its own reports.
+    const sideWipe = side === L ? wL : wR;
+    if (sideWipe < W && recTime(r) && recTime(r) < W && !(joining && side === L)) continue;
+    if (r.id == null) { loose.push(r); continue; }
+    const key = typeof r.id + ':' + r.id; if (!byId.has(key)) byId.set(key, r);
+  }
+  const all = [...byId.values(), ...loose].sort((a, b) => recTime(a) - recTime(b) || String(a.id).localeCompare(String(b.id)));
+  if (!all.length) return newer.v == null && older.v == null ? null : (newer.v == null ? null : '[]');
+  return JSON.stringify(all.slice(-UNION[k]));
+}
+// accountFirst: the first time a device joins an account that already has a profile, the account's settings win
+// (only saved reports are combined), so a phone that was tried out before signing in can't overwrite the real profile.
+function merge(local, remote, accountFirst) {
+  const lk = (local && local.keys) || {}, rk = (remote && remote.keys) || {};
+  const wiped = { ...((remote && remote.wiped) || {}) };
+  for (const [k, t] of Object.entries((local && local.wiped) || {})) wiped[k] = Math.max(wiped[k] || 0, t || 0);
+  const keys = {};
+  for (const k of new Set([...Object.keys(lk), ...Object.keys(rk)])) {
+    if (!synced(k)) continue;
+    const L = lk[k] || { v: null, t: 0 }, R = rk[k] || { v: null, t: 0 };
+    if (UNION[k]) keys[k] = { v: unionArr(k, L, R, ((local && local.wiped) || {})[k] || 0, ((remote && remote.wiped) || {})[k] || 0, accountFirst), t: Math.max(L.t || 0, R.t || 0) };
+    else if (accountFirst) keys[k] = rk[k] ? { v: R.v, t: R.t || 0 } : { v: L.v, t: L.t || 0 };
+    else keys[k] = (L.t || 0) > (R.t || 0) ? { v: L.v, t: L.t } : { v: R.v, t: R.t || 0 };   // tie: account copy wins
+  }
+  return { v: 1, keys, wiped };
+}
+const sameDoc = (a, b) => {
+  const ak = (a && a.keys) || {}, bk = (b && b.keys) || {};
+  const names = new Set([...Object.keys(ak), ...Object.keys(bk)]);
+  for (const k of names) { const x = ak[k], y = bk[k]; if (!x || !y || x.v !== y.v || (x.t || 0) !== (y.t || 0)) return false; }
+  return JSON.stringify((a && a.wiped) || {}) === JSON.stringify((b && b.wiped) || {});
+};
+// Write the merged copy into this browser, skipping keys the athlete changed while we were away
+function apply(doc, snap) {
+  let changed = false;
+  applying = true;
+  try {
+    for (const [k, e] of Object.entries(doc.keys)) {
+      if ((meta.t[k] || 0) > ((snap.keys[k] && snap.keys[k].t) || 0)) continue;
+      if (rget(k) !== e.v) { rset(k, e.v); changed = true; }
+      meta.t[k] = e.t || 0;
+    }
+    meta.wiped = { ...meta.wiped, ...doc.wiped };
+  } finally { applying = false; }
+  saveMeta();
+  return changed;
+}
+
+function clearLocal() {
+  const ks = []; for (let i = 0; i < LS.length; i++) { const k = LS.key(i); if (synced(k)) ks.push(k); }
+  applying = true; try { ks.forEach(k => rset(k, null)); } finally { applying = false; }
+  meta = { t: {}, wiped: {} }; saveMeta();
+  window.dispatchEvent(new CustomEvent('floplab:synced'));
+}
+
+// ---- Supabase calls (plain fetch, no library) ----
+let sess = ON ? jget(AUTH) : null;
+const saveSess = s => { sess = s; rset(AUTH, s ? JSON.stringify(s) : null); };
+async function api(path, { method = 'GET', body, auth = false, headers = {} } = {}) {
+  const h = { apikey: CFG.key, 'Content-Type': 'application/json', ...headers };
+  if (auth) h.Authorization = 'Bearer ' + sess.access_token;
+  let res;
+  try { res = await fetch(BASE + path, { method, headers: h, body: body == null ? undefined : JSON.stringify(body) }); }
+  catch { const e = new Error('offline'); e.offline = true; throw e; }
+  const txt = await res.text(); let j = null; try { j = txt ? JSON.parse(txt) : null; } catch { }
+  if (!res.ok) { const e = new Error((j && (j.msg || j.error_description || j.message || j.error)) || ('Error ' + res.status)); e.status = res.status; e.code = j && (j.error_code || j.code); throw e; }
+  return j;
+}
+function takeSession(j) {
+  if (!j || !j.access_token) return false;
+  const exp = j.expires_at ? +j.expires_at : Math.floor(Date.now() / 1000) + (+j.expires_in || 3600);
+  saveSess({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: exp,
+    uid: j.user && j.user.id, email: j.user && j.user.email });
+  return true;
+}
+async function fresh(force) {
+  if (!sess) throw Object.assign(new Error('signed out'), { status: 401 });
+  if (!force && sess.expires_at - 60 > Date.now() / 1000) return;
+  try { takeSession(await api('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: sess.refresh_token } })); }
+  catch (e) { if (!e.offline) { saveSess(null); lostSession = true; } throw e; }
+}
+async function authed(path, opt) {
+  await fresh();
+  try { return await api(path, { ...opt, auth: true }); }
+  catch (e) { if (e.status !== 401) throw e; await fresh(true); return api(path, { ...opt, auth: true }); }
+}
+
+// ---- the sync cycle ----
+let busy = false, again = false, timer = 0, lostSession = false, lastErr = '';
+function schedule(ms = 2500) { if (!ON || !sess) return; clearTimeout(timer); timer = setTimeout(syncNow, ms); }
+async function syncNow() {
+  if (!ON || !sess) return;
+  if (busy) { again = true; return; }
+  busy = true; again = false; setState('busy');
+  try {
+    for (let tries = 0; tries < 4; tries++) {
+      const startSeq = seq, uid = sess.uid;
+      const rows = await authed(`/rest/v1/${TABLE}?select=data,rev&user_id=eq.${encodeURIComponent(uid)}`);
+      const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+      if (meta.linked && meta.linked !== uid) clearLocal();   // this device last held someone else's profile
+      const first = meta.linked !== uid && !!(row && row.data && row.data.keys && Object.keys(row.data.keys).length);
+      const snap = snapshot(), doc = merge(snap, row && row.data, first);
+      if (apply(doc, snap)) window.dispatchEvent(new CustomEvent('floplab:synced'));
+      if (!row) {
+        try { await authed(`/rest/v1/${TABLE}`, { method: 'POST', body: { user_id: uid, data: doc, rev: 1 }, headers: { Prefer: 'return=minimal' } }); meta.rev = 1; }
+        catch (e) { if (e.status === 409) continue; throw e; }
+      } else if (!sameDoc(doc, row.data)) {
+        const out = await authed(`/rest/v1/${TABLE}?user_id=eq.${encodeURIComponent(uid)}&rev=eq.${row.rev}`,
+          { method: 'PATCH', body: { data: doc, rev: row.rev + 1 }, headers: { Prefer: 'return=representation' } });
+        if (!Array.isArray(out) || !out.length) continue;   // another device saved first: merge again
+        meta.rev = row.rev + 1;
+      } else meta.rev = row.rev;
+      meta.linked = uid;
+      if (seq === startSeq) meta.dirty = false;
+      meta.last = Date.now(); lastErr = ''; saveMeta();
+      break;
+    }
+  } catch (e) {
+    lastErr = e.offline ? 'offline' : (e.status === 401 || lostSession) ? 'signin' : (e.message || 'error');
+  } finally {
+    busy = false; setState();
+    if (again || (meta.dirty && !lastErr)) schedule(again ? 300 : 2500);
+  }
+}
+
+// ---- account panel ----
+const $ = id => document.getElementById(id);
+let mode = 'up';
+const ago = t => { const s = (Date.now() - t) / 1000; return s < 45 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : new Date(t).toLocaleDateString(); };
+function setState(st) {
+  const el = $('acctState'); if (!el) return;
+  render();
+  if (!sess) return;
+  el.textContent = st === 'busy' ? 'Saving to your account…'
+    : lastErr === 'offline' ? "You're offline. Changes stay on this device and save to your account when you're back online."
+    : lastErr && lastErr !== 'signin' ? "Couldn't reach your account just now. Flop Lab will try again."
+    : meta.last ? 'Everything is saved to your account. Last synced ' + ago(meta.last) + '.' : 'Connecting to your account…';
+}
+function msg(t, bad) { const m = $('acctMsg'); if (m) { m.textContent = t || ''; m.classList.toggle('bad', !!bad); } }
+function render() {
+  if (!$('acct')) return;
+  $('acct').hidden = !ON;
+  $('acctOut').hidden = !!sess || recovering;
+  $('acctNewPw').hidden = !recovering;
+  $('acctIn').hidden = !sess || recovering;
+  if (sess) $('acctWho').textContent = sess.email || 'Signed in';
+  for (const b of document.querySelectorAll('#acctSeg button')) b.setAttribute('aria-pressed', b.dataset.m === mode);
+  $('acctGo').textContent = mode === 'up' ? 'Create account' : 'Sign in';
+  $('acctPw').autocomplete = mode === 'up' ? 'new-password' : 'current-password';
+  $('acctForgot').hidden = mode !== 'in';
+  const hp = $('hdrProfile'); if (hp) hp.classList.toggle('signedin', !!sess);
+  if (lostSession && !sess) msg('Please sign in again to keep syncing. Your profile is still on this device.');
+}
+const niceErr = e => e.offline ? "You're offline. Connect to the internet and try again."
+  : /already registered|already exists|user_already_exists/i.test(e.message + ' ' + e.code) ? 'That email already has an account. Tap Sign in.'
+  : /invalid login|invalid_credentials/i.test(e.message + ' ' + e.code) ? "That email and password don't match."
+  : /email not confirmed|email_not_confirmed/i.test(e.message + ' ' + e.code) ? 'Confirm your email first: open the link we sent you, then sign in.'
+  : /password/i.test(e.message) && /characters|weak|short/i.test(e.message) ? 'Use a longer password: at least 8 characters.'
+  : /rate limit|too many/i.test(e.message) ? 'Too many tries. Wait a minute and try again.'
+  : /signups? not allowed|signup_disabled/i.test(e.message + ' ' + e.code) ? "New accounts aren't open right now."
+  : 'Something went wrong. Try again in a moment.';
+async function signedIn(note) {
+  lostSession = false; msg(note || ''); render(); setState('busy');
+  await syncNow();
+}
+let recovering = false;
+function wire() {
+  if (!$('acct') || !ON) { if ($('acct')) $('acct').hidden = true; return; }
+  $('acctSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.m; msg(''); render(); };
+  $('acctShow').onchange = e => { $('acctPw').type = e.target.checked ? 'text' : 'password'; };
+  $('acctForm').onsubmit = async e => {
+    e.preventDefault();
+    const email = $('acctEmail').value.trim().toLowerCase(), pw = $('acctPw').value;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return msg('Enter your email address.', true);
+    if (pw.length < 8) return msg('Use a password of at least 8 characters.', true);
+    const go = $('acctGo'); go.disabled = true; msg(mode === 'up' ? 'Creating your account…' : 'Signing in…');
+    try {
+      if (mode === 'up') {
+        const j = await api('/auth/v1/signup', { method: 'POST', body: { email, password: pw } });
+        if (takeSession(j)) { $('acctPw').value = ''; await signedIn('Account made. Your profile now follows you: sign in with this email on any phone or computer.'); }
+        else { mode = 'in'; render(); msg('Almost done: open the link we emailed to ' + email + ', then sign in here.'); }
+      } else {
+        takeSession(await api('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: pw } }));
+        $('acctPw').value = ''; await signedIn('Signed in. Your profile is up to date on this device.');
+      }
+    } catch (err) { msg(niceErr(err), true); }
+    finally { go.disabled = false; }
+  };
+  $('acctForgot').onclick = async () => {
+    const email = $('acctEmail').value.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return msg('Type your email above first, then tap Forgot password.', true);
+    msg('Sending…');
+    try { await api('/auth/v1/recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { method: 'POST', body: { email } }); msg('If that email has an account, a reset link is on its way. Open it on this device.'); }
+    catch (err) { msg(err.offline ? niceErr(err) : "Couldn't send a reset email right now. Try again later.", true); }
+  };
+  $('acctNewPwForm').onsubmit = async e => {
+    e.preventDefault();
+    const pw = $('acctNewPwIn').value; if (pw.length < 8) return msg2('Use at least 8 characters.', $('acctNewPwMsg'));
+    try { await authed('/auth/v1/user', { method: 'PUT', body: { password: pw } }); recovering = false; $('acctNewPwIn').value = ''; await signedIn('New password saved.'); }
+    catch (err) { msg2(niceErr(err), $('acctNewPwMsg')); }
+  };
+  $('acctSync').onclick = () => syncNow();
+  const signOut = async clear => {
+    if (meta.dirty && sess) { try { await syncNow(); } catch { } }
+    try { if (sess) await api('/auth/v1/logout', { method: 'POST', auth: true }); } catch { }
+    saveSess(null); clearTimeout(timer);
+    if (clear) clearLocal();
+    render(); msg(clear ? 'Signed out. Your profile was removed from this device and is safe in your account.' : 'Signed out. A copy of your profile stays on this device.');
+  };
+  $('acctOutBtn').onclick = () => signOut(false);
+  $('acctOutClear').onclick = () => signOut(true);
+  let delArm = 0;
+  $('acctDel').onclick = async () => {
+    const b = $('acctDel');
+    if (Date.now() - delArm > 4000) { delArm = Date.now(); b.textContent = 'Tap again to delete your account'; setTimeout(() => { b.textContent = 'Delete account'; }, 4000); return; }
+    delArm = 0; b.disabled = true;
+    try { await authed('/rest/v1/rpc/delete_my_account', { method: 'POST', body: {} }); saveSess(null); render(); msg('Account deleted. Your profile is still on this device until you delete it below.'); }
+    catch (err) { msg2(niceErr(err), $('acctMsg2')); }
+    finally { b.disabled = false; b.textContent = 'Delete account'; }
+  };
+  render(); setState();
+}
+const msg2 = (t, el) => { if (el) el.textContent = t; };
+
+// Links from Supabase emails (confirm sign-up, reset password) come back with the session in the address
+async function fromLink() {
+  if (!ON || !location.hash || location.hash.length < 2) return;
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (!p.get('access_token') && !p.get('error_description')) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (p.get('error_description')) { msg(p.get('error_description').replace(/\+/g, ' '), true); return; }
+  const s = { access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: p.get('expires_in'), expires_at: p.get('expires_at') };
+  saveSess({ access_token: s.access_token, refresh_token: s.refresh_token, expires_at: +s.expires_at || Math.floor(Date.now() / 1000) + (+s.expires_in || 3600) });
+  try { const u = await api('/auth/v1/user', { auth: true }); sess.uid = u.id; sess.email = u.email; saveSess(sess); }
+  catch { saveSess(null); msg('That link has expired. Sign in or ask for a new one.', true); return; }
+  if (p.get('type') === 'recovery') { recovering = true; render(); const t = $('tabProfileBtn'); if (t) t.click(); $('acct') && $('acct').scrollIntoView({ block: 'start' }); return; }
+  await signedIn('Email confirmed. Your profile now follows you to any device where you sign in.');
+}
+
+function start() {
+  wire();
+  if (!ON) return;
+  fromLink().then(() => { if (sess && !recovering) syncNow(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && sess && Date.now() - (meta.last || 0) > 20000) syncNow(); });
+  window.addEventListener('online', () => { if (sess) syncNow(); });
+  window.addEventListener('pagehide', () => { if (sess && meta.dirty) syncNow(); });
+  setInterval(() => { if (sess && document.visibilityState === 'visible') { if (meta.dirty || Date.now() - (meta.last || 0) > 120000) syncNow(); else setState(); } }, 30000);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+window.FloplabSync = { syncNow, merge, state: () => ({ signedIn: !!sess, email: sess && sess.email, last: meta.last, dirty: !!meta.dirty, err: lastErr }) };
+})();
+</script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
 <script>
 (() => {
@@ -4068,6 +4423,13 @@ S.stillChecks = async (img, tap) => {
   const m = { barRot: (kn[1] - sh[1]) / trunk, barHip: hipLine(sh, hp, kn), barLegs: ks.length ? ks.reduce((a,b) => a+b, 0) / ks.length : null };
   return { ...m, rating: Object.fromEntries(Object.entries(m).map(([k, v]) => [k, rate(k, v)])), P };
 };
+// account sync brought in changes from another device: redraw what shows saved data
+window.addEventListener('floplab:synced', () => { try {
+  if ($('pName') && document.activeElement !== $('pName')) $('pName').value = lsGet('floplab.name') || '';
+  renderHome(); updateTabBadge();
+  if (!$('tab-profile').hidden) syncProfileView();
+  if (!$('tab-plan').hidden) syncPlanView();
+} catch (e) { } });
 })();
 </script>
 
