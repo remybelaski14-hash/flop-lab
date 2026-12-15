@@ -1007,12 +1007,43 @@ const RATE_TXT = { good:'Finalist range', warn:'Close', bad:'Work on this', na:'
 const fmtV = (d, v) => v.toFixed(d.dec);
 
 // ---------- model + tracking ----------
-async function loadModel() {
-  if (S.model) return S.model;
-  try { await tf.setBackend('webgl'); } catch { await tf.setBackend('cpu'); }
-  await tf.ready();
-  S.model = await tf.loadGraphModel('model/model.json');
-  return S.model;
+// The body tracker is loaded once, as early as possible (while the video opens and the athlete is picked),
+// warmed up so the first real frame isn't slow, and run on whichever backend is fastest on this phone.
+const MODEL_IDB = 'indexeddb://floplab-movenet-thunder-v4';
+const WASM_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.20.0/dist/';
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+async function useWasm() {
+  if (!tf.findBackend('wasm')) { await loadScript(WASM_CDN + 'tf-backend-wasm.min.js'); tf.wasm.setWasmPaths(WASM_CDN); }
+  return tf.setBackend('wasm');
+}
+async function fetchModel() {
+  try { return await tf.loadGraphModel(MODEL_IDB); } catch {}
+  const m = await tf.loadGraphModel('model/model.json');
+  m.save(MODEL_IDB).catch(() => {}); // next visit loads from the phone, no download
+  return m;
+}
+function inferMs(m, k) { // average time of k runs on a blank 256 x 256 frame
+  const x = tf.zeros([1, 256, 256, 3], 'int32'); let t = 0;
+  for (let i = 0; i <= k; i++) { const t0 = performance.now(); const o = m.execute(x); o.dataSync(); o.dispose(); if (i) t += performance.now() - t0; }
+  x.dispose(); return t / k;
+}
+let modelP = null;
+function loadModel() {
+  if (S.model) return Promise.resolve(S.model);
+  return modelP || (modelP = (async () => {
+    try { tf.enableProdMode(); } catch {}
+    let ok = false; try { ok = await tf.setBackend('webgl'); } catch {}
+    if (!ok) { try { ok = await useWasm(); } catch {} }
+    if (!ok) await tf.setBackend('cpu');
+    await tf.ready();
+    const m = await fetchModel();
+    let ms = inferMs(m, 2); S.backendMs = { [tf.getBackend()]: ms };
+    // weak or software graphics chip: the WebAssembly backend is often faster
+    if (tf.getBackend() === 'webgl' && ms > 180) {
+      try { if (await useWasm()) { const w = inferMs(m, 2); S.backendMs.wasm = w; if (w > ms * 0.9) await tf.setBackend('webgl'); } } catch { await tf.setBackend('webgl'); }
+    }
+    S.model = m; return m;
+  })().catch(e => { modelP = null; throw e; }));
 }
 const off = document.createElement('canvas'); off.width = off.height = 256;
 const offx = off.getContext('2d', { willReadFrequently: true });
@@ -1030,11 +1061,33 @@ function boxOf(P, sw, sh) {
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity; for (const p of pts) { x0=Math.min(x0,p[0]); y0=Math.min(y0,p[1]); x1=Math.max(x1,p[0]); y1=Math.max(y1,p[1]); }
   return { cx:(x0+x1)/2, cy:(y0+y1)/2, side: Math.max(Math.max(x1-x0, y1-y0) * 1.6, Math.min(sw, sh) * 0.25) };
 }
-async function detect(src, sw, sh, prev) {
-  let b = prev ? boxOf(prev, sw, sh) : null;
+const hipOf = P => P && P[11][2] >= 0.3 && P[12][2] >= 0.3 ? [(P[11][0] + P[12][0]) / 2, (P[11][1] + P[12][1]) / 2] : null;
+// where the body is: the hips, or when they are unclear (in the air over the bar) the middle of the points that are seen
+const anchorOf = P => { const h = hipOf(P); if (h || !P) return h; const q = P.filter(p => p[2] >= 0.15); return q.length >= 4 ? [q.reduce((a, p) => a + p[0], 0) / q.length, q.reduce((a, p) => a + p[1], 0) / q.length] : null; };
+const trunkOf = P => { const h = hipOf(P); if (!h || P[5][2] < 0.3 || P[6][2] < 0.3) return null; return Math.hypot((P[5][0] + P[6][0]) / 2 - h[0], (P[5][1] + P[6][1]) / 2 - h[1]); };
+async function detect(src, sw, sh, prev, cont, prev2, loose) {
+  let b = prev ? boxOf(prev, sw, sh) : null; const had = !!b;
   if (!b) b = { cx: sw/2, cy: sh/2, side: Math.max(sw, sh) };
+  else if (loose) { const bp = prev2 ? boxOf(prev2, sw, sh) : null; // sampling pass: aim where the athlete is heading
+    if (bp) { const dx = b.cx - bp.cx, dy = b.cy - bp.cy; if (Math.hypot(dx, dy) < 0.5 * b.side) b = { ...b, cx: b.cx + dx, cy: b.cy + dy }; } }
   let P = await runCrop(src, b.cx, b.cy, b.side);
-  const b2 = boxOf(P, sw, sh); if (b2) P = await runCrop(src, b2.cx, b2.cy, b2.side);
+  const b2 = boxOf(P, sw, sh);
+  // the crop already sat on the athlete (centre within 8% of the box, size within 15%; looser on the first, sampling pass):
+  // the pose is as good as a re-run on a re-centred crop
+  const [kc, ks] = loose ? [0.15, 0.25] : [0.08, 0.15];
+  if (b2 && !(had && Math.hypot(b2.cx - b.cx, b2.cy - b.cy) < kc * b.side && Math.abs(b2.side / b.side - 1) < ks)) P = await runCrop(src, b2.cx, b2.cy, b2.side);
+  // next frame of the same clip: the hips can't jump far. If they did, another person likely took over the crop,
+  // so look again in a tighter crop around where the athlete was and keep the pose that stays with them.
+  if (cont && had) { const hp0 = hipOf(prev), hq = hipOf(P), tl = trunkOf(prev);
+    const lim = tl ? 0.6 * tl : 0.25 * b.side; // trunk length, or a quarter of the box when the shoulders are unclear (upside down over the bar)
+    const hp = hp0, floor = loose ? Math.max(0.12, 0.5 * meanScore(P)) : 0.12; // in the sampling pass, don't trade a clear pose for a faint one
+    if (hp0 && (!hq || Math.hypot(hq[0] - hp[0], hq[1] - hp[1]) > lim)) {
+      const dq = hq ? Math.hypot(hq[0] - hp[0], hq[1] - hp[1]) : Infinity;
+      for (const k of [0.7, 0.5]) {
+        const Q = await runCrop(src, hp[0], hp[1], b.side * k), hr = hipOf(Q);
+        if (hr && meanScore(Q) >= floor && Math.hypot(hr[0] - hp[0], hr[1] - hp[1]) < Math.min(dq, lim * 1.5)) { P = Q; break; }
+      }
+    } }
   return P;
 }
 function waitSeek(t) {
@@ -1045,6 +1098,28 @@ function waitSeek(t) {
   });
 }
 const frameTime = f => (f + 0.5) / S.fps;
+// Going to the very next frame: let the video play one frame and pause, instead of a seek
+// (a seek makes the phone decode again from the last keyframe). Falls back to a seek whenever
+// the frame that showed isn't exactly the one asked for.
+function stepOnce(v, f) {
+  return new Promise(res => {
+    let done = false, to = 0;
+    const end = ok => { if (done) return; done = true; clearTimeout(to); v.pause(); res(ok); };
+    to = setTimeout(() => { S.stepOk = false; end(false); }, 600); // this browser doesn't play hidden video frame by frame: seek from now on
+    v.requestVideoFrameCallback((now, m) => {
+      v.pause();
+      const g = Math.round(m.mediaTime * S.fps), still = v.currentTime < m.mediaTime + 0.9 / S.fps;
+      end(g === f && still);
+    });
+    v.playbackRate = Math.min(1, 30 / S.fps);
+    const p = v.play(); if (p && p.catch) p.catch(() => end(false));
+  });
+}
+async function gotoFrame(f) {
+  const v = S.video;
+  if (!S.noStep && S.stepOk && S.atFrame === f - 1 && await stepOnce(v, f)) { S.atFrame = f; return; }
+  await waitSeek(frameTime(f)); S.atFrame = f;
+}
 // camera pan estimate: shift of the background between consecutive frames (athlete masked out)
 const GW = 192; let GH = 108;
 const gcan = document.createElement('canvas'), gctx = gcan.getContext('2d', { willReadFrequently: true });
@@ -1063,14 +1138,17 @@ function bgShift(a, b, boxes) {
     const pad = (y1 - y0) * 0.35;
     for (let y = Math.max(0, ((y0-pad)*k)|0); y < Math.min(GH, (y1+pad)*k); y++) for (let x = Math.max(0, ((x0-pad)*k)|0); x < Math.min(GW, (x1+pad)*k); x++) mask[y*GW+x] = 1; }
   let best = Infinity, bu = 0, bv = 0;
-  for (let v = -R; v <= R; v++) for (let u = -R; u <= R; u++) {
+  const cost = (u, v) => {
     let s = 0, n = 0;
     for (let y = m; y < GH - m; y += 2) for (let x = m; x < GW - m; x += 2) {
       const i = y*GW + x; if (mask[i]) continue; const j = (y+v)*GW + (x+u); if (mask[j]) continue;
       s += Math.abs(a[i] - b[j]); n++;
     }
     if (n > 200) { s /= n; if (s < best) { best = s; bu = u; bv = v; } }
-  }
+  };
+  for (let v = -R; v <= R; v += 2) for (let u = -R; u <= R; u += 2) cost(u, v);
+  const cu = bu, cv = bv;
+  for (let v = Math.max(-R, cv - 1); v <= Math.min(R, cv + 1); v++) for (let u = Math.max(-R, cu - 1); u <= Math.min(R, cu + 1); u++) if (u !== cu || v !== cv) cost(u, v);
   return [bu / k, bv / k]; // canvas px: background moved by (bu,bv) from prev to cur
 }
 // Identity check: average shirt colour between shoulders and hips (video px coords)
@@ -1103,10 +1181,10 @@ async function nearTap(src, x, y, h) {
   }
   return best;
 }
-async function detectTracked(v, sw, sh, prev, prev2) {
+async function detectTracked(v, sw, sh, prev, prev2, cont, loose) {
   // follow the last pose that matched the jumper, not whatever was tracked last
   const g1 = S.good1 || prev, g2 = S.good2 || prev2;
-  let P = await detect(v, sw, sh, g1);
+  let P = await detect(v, sw, sh, g1, cont && !S.refColor, g2, loose); // with a shirt colour to match, the colour check below does this job
   // first frame after a tap: take the person nearest the tap, not the biggest person in the crop
   if (!S.refColor && S.seedTap) { const Q = await nearTap(v, S.seedTap.x, S.seedTap.y, sh); S.seedTap = null; if (Q) P = Q; }
   if (!S.refColor) { if (S.seeded) { const c = torsoColor(v, P); if (c) { S.refColor = c; S.good1 = P; } } return P; }
@@ -1118,19 +1196,21 @@ async function detectTracked(v, sw, sh, prev, prev2) {
   const s = b ? b.side : Math.min(sw, sh) * 0.4;
   let vx = 0, vy = 0; const b2 = g2 ? boxOf(g2, sw, sh) : null; if (b && b2) { vx = b.cx - b2.cx; vy = b.cy - b2.cy; }
   let best = P, bd = d0;
-  const tryCrop = async (cx, cy, side) => { const Q = await runCrop(v, cx, cy, side); if (meanScore(Q) < 0.2) return; const cq = torsoColor(v, Q); if (!cq) return; const dq = cdist(cq, S.refColor); if (dq < bd) { bd = dq; best = Q; } };
-  if (b) for (const [dx, dy, k] of [[0,0,0.8],[-0.35,0,1],[0.35,0,1],[0,-0.3,1],[-0.25,0,0.7],[0.25,0,0.7]]) await tryCrop(b.cx + vx + dx * s, b.cy + vy + dy * s, s * k);
-  if (bd >= MATCH) { // scan the whole frame
-    const side = s * 1.1, step = side * 0.5;
+  const tryCrop = async (cx, cy, side) => { if (bd < 35) return; const Q = await runCrop(v, cx, cy, side); if (meanScore(Q) < 0.2) return; const cq = torsoColor(v, Q); if (!cq) return; const dq = cdist(cq, S.refColor); if (dq < bd) { bd = dq; best = Q; } };
+  const spots = [[0,0,0.8],[-0.35,0,1],[0.35,0,1],[0,-0.3,1],[-0.25,0,0.7],[0.25,0,0.7]].slice(0, (S.misses || 0) >= 3 ? 3 : 6); // keep searching cheap while the colour keeps failing
+  if (b) for (const [dx, dy, k] of spots) await tryCrop(b.cx + vx + dx * s, b.cy + vy + dy * s, s * k);
+  if (bd >= MATCH && (S.scans = (S.scans || 0) + 1) <= 3) { // scan the whole frame (at most 3 times per clip)
+    const side = s * 1.1, step = side * 0.6;
     for (let cy = side / 2; cy <= sh - side / 2 + 1; cy += step) for (let cx = side / 2; cx <= sw - side / 2 + 1; cx += step) await tryCrop(cx, cy, side);
   }
+  S.misses = bd < MATCH * 1.3 ? 0 : (S.misses || 0) + 1;
   if (bd < MATCH * 1.3) { const b3 = boxOf(best, sw, sh); if (b3) { const R = await runCrop(v, b3.cx, b3.cy, b3.side); const cr = torsoColor(v, R); if (cr && cdist(cr, S.refColor) <= bd) best = R; } return accept(best, bd); }
   return best;
 }
 async function trackFrames(list, label, p0, p1, withCam, seedPrev) {
   const v = S.video, sw = v.videoWidth, sh = v.videoHeight, kx = S.W / sw, ky = S.H / sh;
-  let prev = seedPrev || null, prev2 = null, prevG = null, prevF = null; const t0 = performance.now();
-  S.good1 = null; S.good2 = null;
+  let prev = seedPrev || null, prev2 = null, prevG = null, prevF = null, prevAt = null; const t0 = performance.now();
+  S.good1 = null; S.good2 = null; S.atFrame = null;
   if (!prev && list.length) { // start from the nearest frame already tracked, so we stay on the same person
     let best = null, bd = Infinity; for (let f = 0; f < S.n; f++) if (S.poses[f] && Math.abs(f - list[0]) < bd) { bd = Math.abs(f - list[0]); best = f; }
     if (best != null) prev = S.poses[best].map(p => [p[0]/kx, p[1]/ky, p[2]]);
@@ -1138,10 +1218,12 @@ async function trackFrames(list, label, p0, p1, withCam, seedPrev) {
   for (let i = 0; i < list.length; i++) {
     if (S.cancel) throw new Error('cancelled');
     const f = list[i];
-    if (S.poses[f] && !withCam) { prev2 = prev; prev = S.poses[f].map(p => [p[0]/kx, p[1]/ky, p[2]]); continue; }
-    await waitSeek(frameTime(f));
-    if (!S.poses[f]) { const P = await detectTracked(v, sw, sh, prev, prev2); S.poses[f] = P.map(p => [p[0]*kx, p[1]*ky, p[2]]); }
-    prev2 = prev; prev = S.poses[f].map(p => [p[0]/kx, p[1]/ky, p[2]]);
+    if (S.poses[f] && !withCam) { prev2 = prev; prev = S.poses[f].map(p => [p[0]/kx, p[1]/ky, p[2]]); prevAt = f; continue; }
+    await gotoFrame(f);
+    // the frame-by-frame pass re-tracks frames the first pass sampled, so every pose follows on from the frame before it
+    const gap = prevAt != null && Math.abs(f - prevAt) <= Math.max(1, S.stride || 1) ? Math.abs(f - prevAt) : 0; // frames since the last pose, if it is close enough to follow on from
+    if (!S.poses[f] || (withCam && gap === 1)) { const P = await detectTracked(v, sw, sh, prev, prev2, gap === 1, !withCam); S.poses[f] = P.map(p => [p[0]*kx, p[1]*ky, p[2]]); }
+    prev2 = prev; prev = S.poses[f].map(p => [p[0]/kx, p[1]/ky, p[2]]); prevAt = f;
     if (withCam) {
       const g = grayOf(v);
       if (prevG && prevF === f - 1) { const [u, w] = bgShift(prevG, g, [S.poses[f-1], S.poses[f]]); const c = S.cam[f-1]; S.cam[f] = [c[0] - u, c[1] - w]; }
@@ -1222,19 +1304,21 @@ async function analyze(file) {
     S.video = v; S.mode = 'video';
     const r = v.videoWidth / v.videoHeight; S.W = Math.min(960, v.videoWidth); S.H = Math.round(S.W / r);
     progress('Reading frame rate', 0.05);
-    S.fps = (await detectFps(v)) || 30;
+    const fr = await detectFps(v); S.fps = fr || 30; S.stepOk = !!fr; v.playbackRate = 1;
     S.slow = +$('slow').value;
     S.n = Math.max(1, Math.floor(v.duration * S.fps));
     S.poses = new Array(S.n).fill(null); S.cam = new Array(S.n).fill(null); S.frameImgs.clear();
-    progress('Loading body tracker', 0.08, 'about 12 MB, first time only');
-    await loadModel();
+    const mp = loadModel(); mp.catch(() => {}); // keeps loading while the athlete is picked
     $('work').hidden = true;
     const seed = await pickJumper();
-    S.refColor = null; S.seeded = !!seed;
+    if (!S.model) progress('Loading body tracker', 0.08, 'about 12 MB, first time only');
+    await mp;
+    S.refColor = null; S.seeded = !!seed; S.scans = 0; S.misses = 0;
     S.seedTap = seed ? { x: seed.x * v.videoWidth / S.W, y: seed.y * v.videoHeight / S.H } : null;
-    // pass 1: coarse, ~15-30 samples per real second
-    const target = v.duration / S.slow > 10 ? 15 : 30;
+    // pass 1: coarse, about 10 samples per real second
+    const target = clamp(90 / (v.duration / S.slow), 6, 10); // samples per real second: 10, fewer on long clips (about 90 in all)
     const stride = Math.max(1, Math.round(realFps() / target));
+    S.stride = stride;
     const coarse = []; for (let f = 0; f < S.n; f += stride) coarse.push(f);
     if (seed) {
       const kx = S.W / v.videoWidth, ky = S.H / v.videoHeight, cx = seed.x / kx, cy = seed.y / ky, r = 0.18 * v.videoHeight;
@@ -2023,18 +2107,20 @@ async function analyzeEv(file) {
     S.video = v; S.mode = 'video';
     const r = v.videoWidth / v.videoHeight; S.W = Math.min(960, v.videoWidth); S.H = Math.round(S.W / r);
     progress('Reading frame rate', 0.05);
-    S.fps = (await detectFps(v)) || 30;
+    const fr = await detectFps(v); S.fps = fr || 30; S.stepOk = !!fr; v.playbackRate = 1;
     S.slow = +$('slow').value;
     S.n = Math.max(1, Math.floor(v.duration * S.fps));
     S.poses = new Array(S.n).fill(null); S.cam = new Array(S.n).fill(null); S.frameImgs.clear();
-    progress('Loading body tracker', 0.08, 'about 12 MB, first time only');
-    await loadModel();
+    const mp = loadModel(); mp.catch(() => {}); // keeps loading while the athlete is picked
     $('work').hidden = true;
     const seed = await pickJumper();
-    S.refColor = null; S.seeded = !!seed;
+    if (!S.model) progress('Loading body tracker', 0.08, 'about 12 MB, first time only');
+    await mp;
+    S.refColor = null; S.seeded = !!seed; S.scans = 0; S.misses = 0;
     S.seedTap = seed ? { x: seed.x * v.videoWidth / S.W, y: seed.y * v.videoHeight / S.H } : null;
-    const target = v.duration / S.slow > 10 ? 15 : 30;
+    const target = clamp(90 / (v.duration / S.slow), 6, 10); // samples per real second: 10, fewer on long clips (about 90 in all)
     const stride = Math.max(1, Math.round(realFps() / target));
+    S.stride = stride;
     const coarse = []; for (let f = 0; f < S.n; f += stride) coarse.push(f);
     if (seed) {
       const kx = S.W / v.videoWidth, ky = S.H / v.videoHeight, cx = seed.x / kx, cy = seed.y / ky, rr = 0.18 * v.videoHeight;
@@ -2977,12 +3063,12 @@ EVD.hl = Object.assign(hurdleBase(false), { id:'hl', name:'400 m hurdles', short
 
 // ============ THROWS: shot put and discus ============
 const wristW = (f, i) => { const P = S.poses[f]; return P && ok(P[i]) ? world(P[i], f) : null; };
-function fastestWrist(fs) { // frame and wrist index with the highest speed
-  let best = null; for (let k = 1; k < fs.length; k++) { const f = fs[k], g = fs[k - 1]; if (f - g > 3) continue;
+function fastestWrist(fs, gap = 3) { // frame and wrist index with the highest speed (gap: widest frame step allowed)
+  let best = null; for (let k = 1; k < fs.length; k++) { const f = fs[k], g = fs[k - 1]; if (f - g > gap) continue;
     for (const i of [9, 10]) { const a = wristW(f, i), b = wristW(g, i); if (!a || !b) continue; const v = Math.hypot(a[0] - b[0], a[1] - b[1]) / (f - g); if (!best || v > best.v) best = { f, i, v }; } }
   return best;
 }
-const throwWindow = C => { const b = fastestWrist(C); const f = b ? b.f : C[Math.floor(C.length / 2)]; return [f - 2.2 * realFps(), f + 0.6 * realFps()]; };
+const throwWindow = C => { const b = fastestWrist(C, Math.max(3, S.stride || 1)); const f = b ? b.f : C[Math.floor(C.length / 2)]; return [f - 2.2 * realFps(), f + 0.6 * realFps()]; };
 function throwDetect(ep) {
   const b = fastestWrist(ep.D); if (!b) return null; const f = b.f, i = b.i;
   const a = wristW(f - 1, i) || wristW(f, i), c = wristW(f + 1, i) || wristW(f, i); if (!a || !c) return null;
@@ -3424,6 +3510,7 @@ function openEvent(ev) {
   $('hjOnly').hidden = ev !== 'hj'; $('evSrc').hidden = ev === 'hj';
   if (S.shownEv !== ev) { $('results').hidden = true; $('evResults').hidden = true; $('work').hidden = true; }
   syncEvForm(); showTab('analyze'); window.scrollTo({ top: 0 });
+  setTimeout(() => loadModel().catch(() => {}), 400);
 }
 function showHome() { $('home').hidden = false; $('evPage').hidden = true; showTab('analyze'); window.scrollTo({ top: 0 }); }
 $('evBack').onclick = showHome;
