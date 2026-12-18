@@ -3,6 +3,12 @@
 <title>Flop Lab: free track and field video analysis</title>
 <meta name="description" content="Free video analysis for track and field. Upload a side-on clip and Flop Lab tracks your body, finds the key moments and shows what to work on.">
 <meta name="claude:viewport-fit-sides" content="cover">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0d1422">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Flop Lab">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
@@ -232,6 +238,24 @@ article.day.done { opacity: .8; }
 .fbsend:disabled { opacity: .6; }
 .schrest { background: transparent; border-style: dashed; }
 #fbNote:not(:empty) { color: var(--ink); }
+/* ---- progress charts ---- */
+.proggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.progcard { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 8px; }
+.progcard .ph { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.progcard .pn { font-weight: 600; font-size: 13px; line-height: 1.3; }
+.progcard .pv { font-family: var(--f-mono); font-weight: 600; font-size: 14px; white-space: nowrap; }
+.progcard svg { display: block; width: 100%; height: 86px; margin: 6px 0 2px; }
+.progcard .pf { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.progcard .band { fill: var(--good-soft); }
+.progcard .ln { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.progcard .ax { font-size: 10px; fill: var(--muted); font-family: var(--f-mono); }
+.progcard .dg { fill: var(--good); } .progcard .dw { fill: var(--warn); } .progcard .db { fill: var(--bad); } .progcard .dn { fill: var(--accent); }
+/* ---- share card ---- */
+.sharerow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 14px; }
+.sharerow .note { margin: 0; }
+/* ---- install ---- */
+.installrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; margin: 10px 0 0; text-align: center; }
+.installrow .note { margin: 0; }
 </style>
 
 <div class="wrap">
@@ -245,6 +269,7 @@ article.day.done { opacity: .8; }
     <button class="uploadbig" id="uploadBig"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>Upload a video</button>
     <p class="homenote">Your video never leaves your device. The analysis runs in this page.</p>
     <button class="link fblink" data-feedback="home">Send feedback or report a problem</button>
+    <div class="installrow" id="installRow" hidden><span class="note" id="installTxt"></span><button id="installBtn" hidden>Install Flop Lab</button></div>
   </section>
   <div id="evPage" hidden>
   <div class="evhead"><button class="link" id="evBack">← All events</button><div class="evart" id="evArt" hidden></div><h2 id="evTitle">High jump</h2><p id="evBlurb"></p></div>
@@ -312,6 +337,7 @@ article.day.done { opacity: .8; }
     <p class="note" id="credit" hidden>Example clip: men's high jump, Grand Prix Sudamericanos 2019, Montevideo. Video by NaBUru38, <a href="https://commons.wikimedia.org/wiki/File:Grand_Prix_Sudamericanos_Estrella_Puente_-_Darwin_Pi%C3%B1eyr%C3%BAa_2019_-_Salto_alto_masculino_-_01.webm" target="_blank" rel="noopener">via Wikimedia Commons</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Trimmed and re-encoded. It is filmed from a diagonal, so it shows the tracking and why a side view matters.</p>
     <p class="note" id="savedNote" hidden></p>
     <div class="banner" id="slowBanner" hidden></div>
+    <div class="sharerow"><button class="primary" data-share="hj">Share this report</button><span class="note">Makes a picture you can send your coach or post.</span></div>
 
     <div class="summary">
       <div class="panel"><div class="kicker">Biggest fix</div><div class="bigtxt" id="sumFix">—</div><div class="note" id="sumFixTxt"></div></div>
@@ -357,6 +383,7 @@ article.day.done { opacity: .8; }
     <p class="note" id="evCredit" hidden></p>
     <p class="note" id="evSavedNote" hidden></p>
     <div class="banner" id="evBanner" hidden></div>
+    <div class="sharerow"><button class="primary" data-share="ev">Share this report</button><span class="note">Makes a picture you can send your coach or post.</span></div>
     <div class="summary">
       <div class="panel"><div class="kicker">Biggest fix</div><div class="bigtxt" id="evSumFix">—</div><div class="note" id="evSumFixTxt"></div></div>
       <div class="panel"><div class="kicker" id="evKeyTitle">Your key numbers</div><dl class="stats" id="evKey"></dl></div>
@@ -488,6 +515,12 @@ article.day.done { opacity: .8; }
       <p class="note" style="margin:0 0 6px">Every clip you upload for this event is added here. The more clips it sees, the better it can tell a habit from a one-off.</p>
       <div id="pEvProblems"></div>
       <p class="note" id="pEvSolid" style="margin-top:10px"></p>
+    </section>
+    <section class="panel" id="pProgSec">
+      <h2>Your progress</h2>
+      <p class="note" style="margin:0 0 10px" id="pProgTxt"></p>
+      <div class="proggrid" id="pProg"></div>
+      <button class="link" id="pProgMore" style="margin-top:8px" hidden></button>
     </section>
     <section class="panel" id="pEvHistSec" hidden>
       <h2>Your clips</h2>
@@ -3616,7 +3649,7 @@ function renderPlanEv() {
 $('planEvDays').onclick = e => { const b = e.target.closest('button'); if (!b) return; lsSet('floplab.days', b.dataset.d); renderPlanEv(); };
 $('planEvWeek').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.planWeek = +b.dataset.w; renderPlanEv(); };
 function syncProfileView() { const hj = profEv() === 'hj'; $('pProbSec').hidden = !hj; $('pHistSec').hidden = !hj; $('pEvSec').hidden = hj; $('pEvHistSec').hidden = hj;
-  if (hj) renderProfile(); else renderProfileEv(); }
+  if (hj) renderProfile(); else renderProfileEv(); renderProgress(); }
 function syncPlanView() { const hj = $('planEv').value === 'hj'; $('planHj').hidden = !hj; $('planEvWrap').hidden = hj; if (hj) renderPlan(); else renderPlanEv(); }
 $('profEv').onchange = syncProfileView; $('planEv').onchange = syncPlanView;
 const _showTab = showTab;
@@ -4068,6 +4101,184 @@ S.stillChecks = async (img, tap) => {
   const m = { barRot: (kn[1] - sh[1]) / trunk, barHip: hipLine(sh, hp, kn), barLegs: ks.length ? ks.reduce((a,b) => a+b, 0) / ks.length : null };
   return { ...m, rating: Object.fromEntries(Object.entries(m).map(([k, v]) => [k, rate(k, v)])), P };
 };
+
+// ======================================================================
+// Progress charts: each measurement across your saved clips, with the target band.
+// ======================================================================
+var HJ_DIR = { barLegs:'low', barHip:'high', hipDrop:'low' };
+function progSeries(ev) {
+  if (ev === 'hj') {
+    const recs = loadHist(), sex = (recs.length && recs[recs.length - 1].sex) || S.sex;
+    const k = tolK();
+    return { recs, word: 'jump', k, ms: METRICS.map(d => ({ id: d.id, name: d.name, unit: d.unit, fmt: v => v.toFixed(d.dec),
+      tgt: ELITE[d.id] ? [ELITE[d.id][sex][0], ELITE[d.id][sex][1] * (d.coach ? 1 : k)] : null, dir: HJ_DIR[d.id] || null, pri: PRI[d.id] || 1, coach: !!d.coach })) };
+  }
+  const e = EVD[ev]; if (!e) return { recs: [], ms: [], word: 'clip' };
+  const recs = evHist().filter(x => x.ev === ev), sex = (recs.length && recs[recs.length - 1].sex) || S.sex;
+  const sv = S.ev, ss = S.sex; S.ev = ev; S.sex = sex;
+  let ms, k = 1;
+  try { try { k = evTolK(); } catch {} ms = e.metrics.map(d => { let t = null; try { t = evRef(d); if (t && d.src === 'elite') t = [t[0], t[1] * k]; } catch {} return { id: d.id, name: d.short || d.name, unit: d.unit,
+    fmt: v => fmtD(d, v), tgt: t, dir: d.good || null, pri: d.pri || 1, coach: d.src !== 'elite' }; }); }
+  finally { S.ev = sv; S.sex = ss; }
+  return { recs, ms, word: 'clip', k };
+}
+// how far a value sits from the target band (0 = inside)
+function progOff(m, v) {
+  if (!m.tgt) return null; const [mu, sd] = m.tgt;
+  if (m.dir === 'low' && v <= mu) return 0; if (m.dir === 'high' && v >= mu) return 0;
+  return Math.max(0, Math.abs(v - mu) - sd) / (sd || 1);
+}
+function progCard(m, pts, k) {
+  const W = 300, H = 86, padL = 7, padR = 7, padT = 6, padB = 16;
+  const vs = pts.map(p => p.v); let lo = Math.min(...vs), hi = Math.max(...vs);
+  let bLo = null, bHi = null;
+  if (m.tgt) { const [mu, sd] = m.tgt; bLo = m.dir === 'high' ? mu : mu - sd; bHi = m.dir === 'low' ? mu : mu + sd;
+    lo = Math.min(lo, bLo); hi = Math.max(hi, bHi); }
+  if (hi - lo < 1e-6) { hi += 1; lo -= 1; } const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+  const X = i => padL + (pts.length < 2 ? (W - padL - padR) / 2 : i * (W - padL - padR) / (pts.length - 1));
+  const Y = v => padT + (hi - v) / (hi - lo) * (H - padT - padB);
+  const band = m.tgt ? `<rect class="band" x="0" y="${Y(bHi).toFixed(1)}" width="${W}" height="${Math.max(2, Y(bLo) - Y(bHi)).toFixed(1)}" rx="3"/>` : '';
+  const line = pts.length > 1 ? `<polyline class="ln" points="${pts.map((p, i) => X(i).toFixed(1) + ',' + Y(p.v).toFixed(1)).join(' ')}"/>` : '';
+  const dots = pts.map((p, i) => { const o = progOff(m, p.v), c = o == null ? 'dn' : o === 0 ? 'dg' : o <= 1 ? 'dw' : 'db';
+    return `<circle class="${c}" cx="${X(i).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="${i === pts.length - 1 ? 4.5 : 3.2}"><title>${esc(fmtDate(p.date))}: ${esc(m.fmt(p.v) + m.unit)}</title></circle>`; }).join('');
+  const sd = d => { const t = new Date(d); return isNaN(t) ? '' : t.toLocaleDateString(undefined, { month:'short', day:'numeric' }); };
+  const axis = `<text class="ax" x="${padL}" y="${H - 3}">${esc(sd(pts[0].date))}</text>` + (pts.length > 1 ? `<text class="ax" x="${W - padR}" y="${H - 3}" text-anchor="end">${esc(sd(pts[pts.length - 1].date))}</text>` : '');
+  const first = pts[0].v, last = pts[pts.length - 1].v;
+  let verdict = '';
+  if (pts.length >= 2 && m.tgt) {
+    const n = Math.min(2, Math.floor(pts.length / 2)), avg = a => a.reduce((s, p) => s + progOff(m, p.v), 0) / a.length;
+    const a = avg(pts.slice(0, n)), b = avg(pts.slice(-n));
+    verdict = b === 0 && a === 0 ? '<span class="pill good">On target</span>' : b < a - 0.15 ? '<span class="pill good">Closer to target</span>' : b > a + 0.15 ? '<span class="pill bad">Further off</span>' : '<span class="pill na">About the same</span>';
+  }
+  const dv = last - first, ch = pts.length >= 2 ? `${dv >= 0 ? '+' : '−'}${m.fmt(Math.abs(dv))}${m.unit} since ${esc(sd(pts[0].date))}` : 'First clip';
+  const tgtTxt = m.tgt ? (m.coach ? 'Green band: what coaches look for' : k > 1 ? 'Green band: target for your level' : 'Green band: elite range') : 'No target, shown for your records';
+  return `<div class="progcard"><div class="ph"><span class="pn">${esc(m.name)}</span><span class="pv">${esc(m.fmt(last) + m.unit)}</span></div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(m.name)} over your last ${pts.length} clips">${band}${line}${dots}${axis}</svg>
+    <div class="pf"><span>${ch}</span>${verdict}</div><div class="pf" style="margin-top:2px"><span>${tgtTxt}</span></div></div>`;
+}
+var progAll = false;
+function renderProgress() {
+  const ev = profEv(), { recs, ms, word, k } = progSeries(ev), sec = $('pProgSec'); if (!sec) return;
+  const R = recs.slice(-20);
+  const cards = ms.map(m => ({ m, pts: R.filter(r => r.m && r.m[m.id] != null && isFinite(r.m[m.id])).map(r => ({ v: +r.m[m.id], date: r.date })) }))
+    .filter(c => c.pts.length >= 2).sort((a, b) => b.m.pri - a.m.pri || b.pts.length - a.pts.length);
+  const nm = evName(ev).toLowerCase(), many = ev === 'hj' ? 'high jumps' : nm + ' clips', one = ev === 'hj' ? 'high jump' : nm + ' clip';
+  if (recs.length < 2 || !cards.length) {
+    $('pProgTxt').textContent = recs.length ? `You have 1 ${one} saved. Upload one more and Flop Lab draws how each number changes from ${word} to ${word}.`
+      : `Upload 2 or more ${many} and Flop Lab draws how each number changes over time, next to the target.`;
+    $('pProg').innerHTML = ''; $('pProgMore').hidden = true; return;
+  }
+  $('pProgTxt').textContent = `Your last ${R.length} ${many}, oldest on the left. Green dots are inside the target band, orange is close, red is off.`;
+  const show = progAll ? cards : cards.slice(0, 4);
+  $('pProg').innerHTML = show.map(c => progCard(c.m, c.pts, k)).join('');
+  $('pProgMore').hidden = cards.length <= 4; $('pProgMore').textContent = progAll ? 'Show fewer' : `Show all ${cards.length} measurements`;
+}
+$('pProgMore').onclick = () => { progAll = !progAll; renderProgress(); };
+
+// ======================================================================
+// Share this report: one picture with the key frame, biggest fix and best numbers.
+// ======================================================================
+var SITE_URL = 'remybelaski14-hash.github.io/flop-lab';
+function wrapLines(x, txt, maxW, maxLines) {
+  const words = String(txt).split(/\s+/), out = []; let line = '';
+  for (const w of words) { const t = line ? line + ' ' + w : w; if (x.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; }
+  if (line) out.push(line);
+  if (out.length > maxLines) { out.length = maxLines; let l = out[maxLines - 1]; while (x.measureText(l + '…').width > maxW && l.length) l = l.slice(0, -1); out[maxLines - 1] = l + '…'; }
+  return out;
+}
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+async function shareCanvas(kind) {
+  const hj = kind === 'hj', root = $(hj ? 'results' : 'evResults');
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  try { await document.fonts.load('700 60px "Barlow Condensed"'); await document.fonts.load('600 30px Inter'); } catch {}
+  const DISP = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif', BODY = 'Inter, system-ui, Arial, sans-serif';
+  x.fillStyle = '#0d1422'; x.fillRect(0, 0, W, H);
+  // brand
+  for (let i = 0; i < 5; i++) { x.fillStyle = i % 2 ? '#e07a00' : '#ffffff'; x.fillRect(60 + i * 22, 66, 22, 18); }
+  x.fillStyle = '#ffffff'; x.font = `700 64px ${DISP}`; x.textBaseline = 'alphabetic'; x.fillText('FLOP LAB', 190, 96);
+  const ev = hj ? 'High jump' : evName(S.ev), nm = (lsGet('floplab.name') || '').trim();
+  const sub = [ev, nm, new Date().toLocaleDateString(undefined, { month:'short', day:'numeric', year:'numeric' })].filter(Boolean).join('  ·  ');
+  x.fillStyle = '#9fb0cc'; x.font = `500 30px ${BODY}`; x.fillText(sub + (S.example ? '  ·  Example' : ''), 60, 148);
+  // key frame
+  const fx = 60, fy = 180, fw = W - 120, fh = 620;
+  let img = root.querySelector('#' + (hj ? 'issues' : 'evIssues') + ' img[src^="data:"]');
+  let src = img ? await loadImg(img.src).catch(() => null) : null;
+  if (!src) src = $(hj ? 'cv' : 'ecv');
+  if (src && (src.width || src.naturalWidth)) {
+    const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height, k = Math.min(fw / sw, fh / sh);
+    x.save(); x.beginPath(); if (x.roundRect) x.roundRect(fx + (fw - sw * k) / 2, fy, sw * k, sh * k, 18); else x.rect(fx + (fw - sw * k) / 2, fy, sw * k, sh * k); x.clip();
+    x.drawImage(src, fx + (fw - sw * k) / 2, fy, sw * k, sh * k); x.restore();
+  }
+  // biggest fix
+  let y = fy + fh + 66;
+  x.fillStyle = '#ffa53a'; x.font = `600 26px ${BODY}`; x.fillText('BIGGEST FIX', 60, y);
+  y += 66; x.fillStyle = '#ffffff'; x.font = `700 72px ${DISP}`;
+  for (const l of wrapLines(x, ($(hj ? 'sumFix' : 'evSumFix').textContent || '').toUpperCase(), W - 120, 2)) { x.fillText(l, 60, y); y += 70; }
+  const why = root.querySelector(hj ? '#issues article .lbl + p' : '#evIssues article .lbl + p');
+  const whyTxt = (why && why.textContent.trim()) || $(hj ? 'sumFixTxt' : 'evSumFixTxt').textContent || '';
+  x.fillStyle = '#c9d4e8'; x.font = `400 28px ${BODY}`;
+  for (const l of wrapLines(x, whyTxt, W - 120, 2)) { x.fillText(l, 60, y - 16); y += 40; }
+  // second block: style (high jump) or key numbers
+  y += 14;
+  const rows = [];
+  if (hj) { const st = $('styleName').textContent; if (st && st !== '—' && st !== 'Not enough data') rows.push(['Jumps like a', st]); }
+  const good = [...root.querySelectorAll(hj ? '#strengths li' : '#evStrengths li')].map(li => { const b = li.querySelector('b'); if (!b) return null;
+    const rest = li.textContent.slice(b.textContent.length).replace(/^:\s*/, ''); return [b.textContent, rest.split(',')[0]]; }).filter(Boolean);
+  if (!hj) for (const [a, b] of [...root.querySelectorAll('#evKey dt')].map(dt => [dt.textContent, dt.nextElementSibling ? dt.nextElementSibling.textContent : ''])) if (!/not measured|add height/i.test(b)) rows.push([a, b]);
+  if (good.length) rows.push(['Already strong', good[0][0] + (good[0][1] ? ': ' + good[0][1] : '')]);
+  for (const [a, b] of rows.slice(0, 3)) {
+    if (y > H - 150) break;
+    x.fillStyle = '#9fb0cc'; x.font = `500 28px ${BODY}`; x.fillText(a, 60, y);
+    x.fillStyle = '#ffffff'; x.font = `600 30px ${BODY}`; const l = wrapLines(x, b, W - 120 - 330, 1)[0]; x.fillText(l, 390, y); y += 52;
+  }
+  // footer
+  x.fillStyle = '#1d4fd8'; x.fillRect(0, H - 120, W, 120);
+  x.fillStyle = '#ffffff'; x.font = `600 30px ${BODY}`; x.fillText('Free video analysis for track and field', 60, H - 70);
+  x.fillStyle = '#dfe8ff'; x.font = `500 26px ${BODY}`; x.fillText(SITE_URL, 60, H - 30);
+  return c;
+}
+async function shareReport(btn) {
+  const kind = btn.dataset.share, label = btn.textContent; btn.disabled = true; btn.textContent = 'Making the picture…';
+  try {
+    const c = await shareCanvas(kind);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    const file = new File([blob], 'flop-lab-report.png', { type: 'image/png' });
+    const ev = kind === 'hj' ? 'High jump' : evName(S.ev);
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'My Flop Lab report', text: `My ${ev.toLowerCase()} breakdown from Flop Lab: https://${SITE_URL}/` }); }
+      catch (e) { if (e && e.name !== 'AbortError') throw e; }
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'flop-lab-report.png';
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }
+  } catch (e) { console.warn('share failed', e); alertNote(btn, 'Could not make the picture on this device.'); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+function alertNote(btn, t) { const n = btn.parentElement.querySelector('.note'); if (n) n.textContent = t; }
+document.querySelectorAll('[data-share]').forEach(b => b.onclick = () => shareReport(b));
+S.shareCanvas = shareCanvas;
+
+// ======================================================================
+// Install as an app and use it offline (website only).
+// ======================================================================
+if (window.FLOPLAB_SITE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+{
+  const row = $('installRow'), btn = $('installBtn'), txt = $('installTxt');
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let deferred = null;
+  if (row && window.FLOPLAB_SITE && !standalone) {
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; row.hidden = false; btn.hidden = false;
+      txt.textContent = 'Put Flop Lab on your home screen. It opens like an app and, once you have analyzed a clip, works with no signal.'; });
+    btn.onclick = async () => { if (!deferred) return; deferred.prompt(); const r = await deferred.userChoice.catch(() => null); deferred = null;
+      if (r && r.outcome === 'accepted') row.hidden = true; };
+    if (ios) { row.hidden = false; btn.hidden = true; txt.textContent = 'Add Flop Lab to your home screen: tap the Share button, then "Add to Home Screen". It opens like an app and, once you have analyzed a clip, works with no signal.'; }
+    window.addEventListener('appinstalled', () => { row.hidden = true; });
+  }
+}
 })();
 </script>
 
