@@ -619,7 +619,7 @@ article.day.done { opacity: .8; }
   <div id="fbDone" hidden><p style="margin:6px 0 14px" id="fbDoneTxt"></p><button class="fbsend" id="fbDoneBtn">Close</button></div>
   </div>
 </div>
-<script>window.FLOPLAB_SITE = true; window.FLOPLAB_CFG = {"repo": "remybelaski14-hash/flop-lab", "noMeet": false};</script>
+<script>window.FLOPLAB_SITE = true; window.FLOPLAB_CFG = {"repo": "remybelaski14-hash/flop-lab", "noMeet": false, "sbUrl": "https://vmukrnppsllkncorcxjk.supabase.co", "sbKey": "sb_publishable_SzGjVx70VQzo2kTZYBrUbw_ps38-gmJ"};</script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
 <script>
 (() => {
@@ -3702,8 +3702,8 @@ S.ev = 'hj';
 updateTabBadge();
 
 // ============ feedback: a short form, screened for spam before it is stored ============
-// Stored in the page's db at feedback/<viewer id>, one document per person holding their last 20 entries.
-// Only the owner and editors can read the feedback collection (see the declared db rules).
+// On the website it goes to the Supabase table public.feedback (anyone can add a note, nobody can read them
+// without the dashboard; length, link and per-sender rate limits are also checked in the database).
 const FB_TYPES = [['bug', 'Something broke'], ['report', 'A report looked wrong'], ['idea', 'An idea or a wish'], ['other', 'Something else']];
 const FB_KEY = 'floplab.fbsent', FB_MAX_DAY = 5, FB_GAP_MS = 60000, FB_MIN = 15, FB_MAXLEN = 1000, FB_KEEP = 20;
 let fbOpenedAt = 0, fbBusy = false;
@@ -3763,9 +3763,9 @@ $('fbForm').onsubmit = async e => {
     fbBusy = true; $('fbSend').disabled = true; note.textContent = 'Sending…';
     try {
       const r = await fetch(FB_CFG.sbUrl + '/rest/v1/feedback', { method: 'POST', headers: { apikey: FB_CFG.sbKey, Authorization: 'Bearer ' + FB_CFG.sbKey, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(entry) });
-      if (!r.ok) throw new Error(r.status);
+      if (!r.ok) { let m = ''; try { const j = await r.json(); if (j && j.code === 'P0001') m = j.message; } catch {} throw new Error(m || r.status); }
       fbRemember(msg); note.textContent = ''; done('Thanks, your feedback was sent. It gets read and goes into the next update.');
-    } catch { note.textContent = "Your feedback didn't send. Please try again in a minute."; }
+    } catch (err) { note.textContent = /wait a minute/.test(err.message) ? 'Thanks! Please wait a minute before sending more.' : /Daily limit/.test(err.message) ? "You've sent a lot of notes today. Thank you! You can send more tomorrow." : "Your feedback didn't send. Please try again in a minute."; }
     finally { fbBusy = false; $('fbSend').disabled = false; }
     return;
   }
