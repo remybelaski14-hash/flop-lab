@@ -253,6 +253,16 @@ article.day.done { opacity: .8; }
 /* ---- share card ---- */
 .sharerow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 14px; }
 .sharerow .note { margin: 0; }
+/* ---- angle tool ---- */
+.angcv { position: absolute; left: 0; top: 0; width: 100%; height: auto; pointer-events: none; touch-action: pinch-zoom; }
+.stage.angzoom { overflow: auto; -webkit-overflow-scrolling: touch; }
+.stage.angzoom canvas { width: 200%; max-width: none; }
+.stage.angzoom .badge { display: none; }
+.stage.angon .angcv { pointer-events: auto; cursor: crosshair; }
+.angrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 0; }
+.angrow button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.angrow .angout { font-family: var(--f-mono); font-weight: 600; font-size: 14px; }
+.angrow .note { margin: 0; flex-basis: 100%; }
 /* ---- install ---- */
 .installrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; margin: 10px 0 0; text-align: center; }
 .installrow .note { margin: 0; }
@@ -357,6 +367,7 @@ article.day.done { opacity: .8; }
         <span class="fnum" id="fnum"></span>
       </div>
       <div class="strip" id="strip" title="Jump to a frame"></div>
+      <div class="angrow" data-angrow="hj"><button data-ang="hj" aria-pressed="false">Measure an angle</button><button class="angzoombtn" aria-pressed="false" hidden>Zoom in</button><span class="angout" hidden></span><button class="link angclear" hidden>Clear</button><p class="note angnote" hidden>Tap 3 points: the middle one is the corner. Tap 2 points to see a line against level. Taps near a joint stick to it and follow the body frame to frame. Drag a point to move it. Zoom in if the athlete looks small.</p></div>
       <div class="film" id="film"></div>
     </div>
 
@@ -400,6 +411,7 @@ article.day.done { opacity: .8; }
         <span class="fnum" id="efnum"></span>
       </div>
       <div class="strip" id="evStrip" title="Jump to a frame"></div>
+      <div class="angrow" data-angrow="ev"><button data-ang="ev" aria-pressed="false">Measure an angle</button><button class="angzoombtn" aria-pressed="false" hidden>Zoom in</button><span class="angout" hidden></span><button class="link angclear" hidden>Clear</button><p class="note angnote" hidden>Tap 3 points: the middle one is the corner. Tap 2 points to see a line against level. Taps near a joint stick to it and follow the body frame to frame. Drag a point to move it. Zoom in if the athlete looks small.</p></div>
       <div class="film" id="evFilm"></div>
     </div>
     <div>
@@ -619,7 +631,7 @@ article.day.done { opacity: .8; }
   <div id="fbDone" hidden><p style="margin:6px 0 14px" id="fbDoneTxt"></p><button class="fbsend" id="fbDoneBtn">Close</button></div>
   </div>
 </div>
-<script>window.FLOPLAB_SITE = true; window.FLOPLAB_CFG = {"repo": "remybelaski14-hash/flop-lab", "noMeet": false, "sbUrl": "https://vmukrnppsllkncorcxjk.supabase.co", "sbKey": "sb_publishable_SzGjVx70VQzo2kTZYBrUbw_ps38-gmJ"};</script>
+<script>window.FLOPLAB_SITE = true; window.FLOPLAB_CFG = {"repo": "remybelaski14-hash/flop-lab", "noMeet": false};</script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
 <script>
 (() => {
@@ -1716,6 +1728,7 @@ async function showFrame(f) {
   $('fnum').textContent = `frame ${f+1}/${S.n} · ${S.ph ? (((f - S.ph.plant) / realFps()) >= 0 ? '+' : '') + ((f - S.ph.plant) / realFps()).toFixed(3) + ' s from plant' : ''}`;
   $('scrub').value = f; renderStrip();
   document.querySelectorAll('#film button').forEach(b => b.classList.toggle('cur', +b.dataset.f === f));
+  angRedraw('hj');
 }
 $('prev').onclick = () => showFrame(S.frame - 1);
 $('next').onclick = () => showFrame(S.frame + 1);
@@ -2441,6 +2454,7 @@ async function showEvFrame(f) {
   $('efnum').textContent = `frame ${f + 1}/${S.n} · ${t >= 0 ? '+' : ''}${t.toFixed(3)} s from ${e.zeroName || 'start'}`;
   $('escrub').value = f; renderEvStrip();
   document.querySelectorAll('#evFilm button').forEach(b => b.classList.toggle('cur', +b.dataset.f === f));
+  angRedraw('ev');
 }
 function renderEvStrip() {
   const st = $('evStrip'); st.innerHTML = ''; const ep = S.ep; if (!S.n || !ep || ep.ev !== S.ev) return;
@@ -3702,8 +3716,8 @@ S.ev = 'hj';
 updateTabBadge();
 
 // ============ feedback: a short form, screened for spam before it is stored ============
-// On the website it goes to the Supabase table public.feedback (anyone can add a note, nobody can read them
-// without the dashboard; length, link and per-sender rate limits are also checked in the database).
+// Stored in the page's db at feedback/<viewer id>, one document per person holding their last 20 entries.
+// Only the owner and editors can read the feedback collection (see the declared db rules).
 const FB_TYPES = [['bug', 'Something broke'], ['report', 'A report looked wrong'], ['idea', 'An idea or a wish'], ['other', 'Something else']];
 const FB_KEY = 'floplab.fbsent', FB_MAX_DAY = 5, FB_GAP_MS = 60000, FB_MIN = 15, FB_MAXLEN = 1000, FB_KEEP = 20;
 let fbOpenedAt = 0, fbBusy = false;
@@ -3763,9 +3777,9 @@ $('fbForm').onsubmit = async e => {
     fbBusy = true; $('fbSend').disabled = true; note.textContent = 'Sending…';
     try {
       const r = await fetch(FB_CFG.sbUrl + '/rest/v1/feedback', { method: 'POST', headers: { apikey: FB_CFG.sbKey, Authorization: 'Bearer ' + FB_CFG.sbKey, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(entry) });
-      if (!r.ok) { let m = ''; try { const j = await r.json(); if (j && j.code === 'P0001') m = j.message; } catch {} throw new Error(m || r.status); }
+      if (!r.ok) throw new Error(r.status);
       fbRemember(msg); note.textContent = ''; done('Thanks, your feedback was sent. It gets read and goes into the next update.');
-    } catch (err) { note.textContent = /wait a minute/.test(err.message) ? 'Thanks! Please wait a minute before sending more.' : /Daily limit/.test(err.message) ? "You've sent a lot of notes today. Thank you! You can send more tomorrow." : "Your feedback didn't send. Please try again in a minute."; }
+    } catch { note.textContent = "Your feedback didn't send. Please try again in a minute."; }
     finally { fbBusy = false; $('fbSend').disabled = false; }
     return;
   }
@@ -4279,6 +4293,140 @@ if (window.FLOPLAB_SITE && 'serviceWorker' in navigator && (location.protocol ==
     window.addEventListener('appinstalled', () => { row.hidden = true; });
   }
 }
+
+// ======================================================================
+// Angle tool: tap points on any frame to measure an angle, the way coaches do on paused video.
+// 3 points = the angle at the middle one; 2 points = the line against level.
+// Points dropped on a tracked joint stick to that joint and follow it from frame to frame.
+// ======================================================================
+var ANG = { hj: null, ev: null };
+const angCanvasId = k => k === 'hj' ? 'cv' : 'ecv';
+function angState(k) {
+  if (!ANG[k]) {
+    const base = $(angCanvasId(k)), stage = base.parentElement, ov = document.createElement('canvas'); ov.className = 'angcv';
+    stage.insertBefore(ov, base.nextSibling);
+    ANG[k] = { on: false, pts: [], ov, stage, base, key: null, drag: -1 };
+    angBind(k);
+  }
+  return ANG[k];
+}
+const angSession = k => [S.sessionId || '', S.example ? 'x' : '', S.n, S.W, S.H, k === 'ev' ? S.ev : 'hj'].join('|');
+function angJoint(j) { const P = S.poses && S.poses[S.frame]; const p = P && P[j]; return p && ok(p) ? [p[0], p[1]] : null; }
+function angPos(pt) { if (pt.j != null) { const p = angJoint(pt.j); if (p) { pt.x = p[0]; pt.y = p[1]; } } return [pt.x, pt.y]; }
+function angToCanvas(st, e) { const r = st.ov.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * st.ov.width, (e.clientY - r.top) / r.height * st.ov.height, st.ov.width / r.width]; }
+const ANG_JOINTS = [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]; // nose, shoulders, elbows, wrists, hips, knees, ankles
+function angSnap(x, y, rad) {
+  const P = S.poses && S.poses[S.frame]; if (!P) return null; let best = null, bd = rad;
+  for (const j of ANG_JOINTS) { const p = P[j]; if (!p || !ok(p)) continue; const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = j; } }
+  return best;
+}
+const angDeg = (a, b, c) => ang3(a, b, c);
+function angLine(a, b) { // angle of the line a-b against level, 0-90
+  const dx = b[0] - a[0], dy = b[1] - a[1]; if (!dx && !dy) return null;
+  let d = Math.abs(Math.atan2(-dy, dx) * 180 / Math.PI); if (d > 90) d = 180 - d; return d;
+}
+function angResult(st) {
+  const P = st.pts.map(angPos);
+  if (P.length === 3) { const v = angDeg(P[0], P[1], P[2]); return v == null ? null : { txt: `Angle: ${Math.round(v)}°`, v }; }
+  if (P.length === 2) { const v = angLine(P[0], P[1]); return v == null ? null : { txt: `Line: ${Math.round(v)}° from level`, v }; }
+  return null;
+}
+function angRedraw(k) {
+  const st = ANG[k]; if (!st) return;
+  const key = angSession(k); if (st.key !== key) { st.key = key; st.pts = []; }
+  const ov = st.ov, W = st.base.width, H = st.base.height;
+  if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
+  const x = ov.getContext('2d'); x.clearRect(0, 0, W, H);
+  const row = document.querySelector(`[data-angrow="${k}"]`), out = row.querySelector('.angout'), clr = row.querySelector('.angclear');
+  clr.hidden = !st.pts.length;
+  const res = angResult(st); out.hidden = !res; if (res) out.textContent = res.txt;
+  if (!st.pts.length) return;
+  const sc = Math.max(1, W / 640), P = st.pts.map(angPos);
+  x.lineCap = 'round'; x.lineJoin = 'round';
+  const stroke = (pts, w, col) => { x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.lineWidth = w; x.strokeStyle = col; x.stroke(); };
+  if (P.length >= 2) { stroke(P, 5 * sc, 'rgba(0,0,0,.6)'); stroke(P, 2.6 * sc, '#ffd400'); }
+  if (P.length === 2) { // dashed level reference through the first point
+    x.save(); x.setLineDash([6 * sc, 5 * sc]); const len = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]);
+    stroke([P[0], [P[0][0] + Math.sign(P[1][0] - P[0][0] || 1) * len, P[0][1]]], 1.8 * sc, 'rgba(255,255,255,.75)'); x.restore();
+  }
+  if (P.length === 3 && res) { // arc at the corner
+    const a1 = Math.atan2(P[0][1] - P[1][1], P[0][0] - P[1][0]), a2 = Math.atan2(P[2][1] - P[1][1], P[2][0] - P[1][0]);
+    let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+    const r = Math.min(34 * sc, 0.45 * Math.min(Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]), Math.hypot(P[2][0] - P[1][0], P[2][1] - P[1][1])));
+    x.beginPath(); x.arc(P[1][0], P[1][1], Math.max(6 * sc, r), a1, a1 + d, d < 0); x.lineWidth = 2.4 * sc; x.strokeStyle = '#ffd400'; x.stroke();
+  }
+  for (let i = 0; i < P.length; i++) { const p = P[i], vtx = P.length === 3 && i === 1;
+    x.beginPath(); x.arc(p[0], p[1], (vtx ? 7 : 5.5) * sc, 0, 2 * Math.PI); x.fillStyle = st.pts[i].j != null ? '#ffd400' : '#ffffff'; x.fill();
+    x.lineWidth = 2 * sc; x.strokeStyle = 'rgba(0,0,0,.75)'; x.stroke(); }
+  if (res) { // label next to the corner (or the line's middle)
+    const at = P.length === 3 ? P[1] : [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2];
+    const t = P.length === 3 ? `${Math.round(res.v)}°` : `${Math.round(res.v)}° from level`;
+    x.font = `600 ${Math.round(15 * sc)}px ${getComputedStyle(document.body).getPropertyValue('--f-mono') || 'monospace'}`;
+    const tw = x.measureText(t).width, pad = 5 * sc, bh = 22 * sc;
+    let lx = at[0] + 14 * sc, ly = at[1] - 14 * sc - bh;
+    if (P.length === 3) { // outside the angle, opposite its opening
+      const n = q => { const dx = q[0] - P[1][0], dy = q[1] - P[1][1], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+      const a1 = n(P[0]), a2 = n(P[2]); let ux = -(a1[0] + a2[0]), uy = -(a1[1] + a2[1]); const ul = Math.hypot(ux, uy);
+      if (ul > 0.05) { ux /= ul; uy /= ul; } else { ux = -a1[1]; uy = a1[0]; }
+      const cx = at[0] + ux * 30 * sc, cy = at[1] + uy * 30 * sc; lx = cx - (tw + 2 * pad) / 2; ly = cy - bh / 2;
+    }
+    lx = Math.max(2, Math.min(W - tw - 2 * pad - 2, lx)); ly = Math.max(2, Math.min(H - bh - 2, ly));
+    x.fillStyle = 'rgba(0,0,0,.75)'; x.fillRect(lx, ly, tw + 2 * pad, bh); x.fillStyle = '#ffd400'; x.textBaseline = 'middle'; x.fillText(t, lx + pad, ly + bh / 2);
+  }
+}
+// side views stack the left and right joints; keep all points on the same side of the body
+function angSides(st, cssK) {
+  const side = j => j == null || j === 0 ? 0 : (j % 2 ? 1 : 2), twin = j => j % 2 ? j + 1 : j - 1;
+  const n1 = st.pts.filter(p => side(p.j) === 1).length, n2 = st.pts.filter(p => side(p.j) === 2).length; if (!n1 || !n2) return;
+  const want = n1 >= n2 ? 1 : 2;
+  for (const p of st.pts) { if (side(p.j) === 0 || side(p.j) === want) continue;
+    const a = angJoint(p.j), b = angJoint(twin(p.j)); if (a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < Math.max(10 * cssK, 0.03 * st.base.width)) { p.j = twin(p.j); p.x = b[0]; p.y = b[1]; } }
+}
+function angBind(k) {
+  const st = ANG[k], ov = st.ov;
+  ov.addEventListener('pointerdown', e => {
+    if (!st.on) return; e.preventDefault();
+    const [x, y, cssK] = angToCanvas(st, e), rad = 14 * cssK;
+    const P = st.pts.map(angPos); let hit = -1, hd = 11 * cssK;
+    P.forEach((p, i) => { const d = Math.hypot(p[0] - x, p[1] - y); if (d < hd) { hd = d; hit = i; } });
+    if (hit < 0) { if (st.pts.length >= 3) st.pts = []; const j = angSnap(x, y, rad);
+      const jp = j != null ? angJoint(j) : null; st.pts.push(jp ? { x: jp[0], y: jp[1], j } : { x, y, j: null }); hit = st.pts.length - 1; }
+    angSides(st, cssK);
+    st.drag = hit; st.moved = false; try { ov.setPointerCapture(e.pointerId); } catch {}
+    angRedraw(k);
+  });
+  ov.addEventListener('pointermove', e => {
+    if (!st.on || st.drag < 0) return; e.preventDefault();
+    const [x, y] = angToCanvas(st, e), p = st.pts[st.drag]; p.x = x; p.y = y; p.j = null; st.moved = true; angRedraw(k);
+  });
+  const end = e => {
+    if (st.drag < 0) return; const p = st.pts[st.drag];
+    if (st.moved) { const [, , cssK] = angToCanvas(st, e); const j = angSnap(p.x, p.y, 14 * cssK), jp = j != null ? angJoint(j) : null; if (jp) { p.x = jp[0]; p.y = jp[1]; p.j = j; } }
+    st.drag = -1; angRedraw(k);
+  };
+  ov.addEventListener('pointerup', end); ov.addEventListener('pointercancel', end);
+}
+document.querySelectorAll('[data-ang]').forEach(b => b.onclick = () => {
+  const k = b.dataset.ang, st = angState(k); st.on = !st.on; b.setAttribute('aria-pressed', st.on);
+  b.textContent = st.on ? 'Done measuring' : 'Measure an angle';
+  st.stage.classList.toggle('angon', st.on); b.parentElement.querySelector('.angnote').hidden = !st.on;
+  const zb = b.parentElement.querySelector('.angzoombtn'); zb.hidden = !st.on;
+  if (!st.on && st.stage.classList.contains('angzoom')) zb.click();
+  if (k === 'hj') S.playing = false; else if (typeof stopEvPlay === 'function') stopEvPlay();
+  angRedraw(k);
+});
+document.querySelectorAll('.angzoombtn').forEach(b => b.onclick = () => {
+  const k = b.parentElement.dataset.angrow, st = angState(k), z = !st.stage.classList.contains('angzoom');
+  st.stage.style.height = z ? st.base.getBoundingClientRect().height + 'px' : ''; st.stage.classList.toggle('angzoom', z); b.setAttribute('aria-pressed', z); b.textContent = z ? 'Zoom out' : 'Zoom in';
+  if (z) { // centre on the athlete
+    const P = S.poses && S.poses[S.frame], h = P && P.filter(p => p && ok(p));
+    const xs = h && h.length ? h.map(p => p[0]) : [st.base.width / 2], ys = h && h.length ? h.map(p => p[1]) : [st.base.height / 2];
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    requestAnimationFrame(() => { const r = st.base.getBoundingClientRect(); st.stage.scrollLeft = cx / st.base.width * r.width - st.stage.clientWidth / 2; st.stage.scrollTop = cy / st.base.height * r.height - st.stage.clientHeight / 2; });
+  }
+});
+document.querySelectorAll('.angclear').forEach(b => b.onclick = () => { const k = b.parentElement.dataset.angrow; const st = angState(k); st.pts = []; angRedraw(k); });
+S.ang = ANG; S.angRedraw = angRedraw;
 })();
 </script>
 
